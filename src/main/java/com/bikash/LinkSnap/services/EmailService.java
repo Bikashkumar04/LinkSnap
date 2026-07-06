@@ -1,10 +1,15 @@
 package com.bikash.LinkSnap.services;
 
+import jakarta.mail.MessagingException;
+import jakarta.mail.internet.MimeMessage;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.mail.SimpleMailMessage;
+import org.springframework.mail.MailException;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
+
+
 
 @Service
 @RequiredArgsConstructor
@@ -15,48 +20,136 @@ public class EmailService {
     @Value("${backend.url}")
     private String backendUrl;
 
+    @Value("${mail.from}")
+    private String fromEmail;
+
     public void sendVerificationEmail(
             String username,
             String email,
             String token) {
 
         String verificationUrl =
-                backendUrl + "/auth/verify?token="
-                        + token;
+                backendUrl + "/auth/verify?token=" + token;
 
-        SimpleMailMessage message =
-                new SimpleMailMessage();
+        try {
 
-        message.setTo(email);
-        message.setSubject("Verify Your LinkSnap Account");
+            MimeMessage mimeMessage =
+                    mailSender.createMimeMessage();
 
-        message.setText(
-                "Hello " + username + ",\n\n" +
+            MimeMessageHelper helper =
+                    new MimeMessageHelper(mimeMessage, true, "UTF-8");
 
-                        "Welcome to LinkSnap 🚀\n\n" +
+            helper.setFrom(fromEmail, "LinkSnap");
+            helper.setTo(email);
+            helper.setSubject("Verify Your LinkSnap Account");
 
-                        "Thank you for creating your account.\n\n" +
+            String html = """
+                    <!DOCTYPE html>
+                    <html>
+                    <body style="margin:0;padding:40px;background:#f4f6f8;font-family:Arial,sans-serif;">
 
-                        "To activate your account, please verify your email address by clicking the link below:\n\n" +
+                    <table align="center"
+                           width="600"
+                           cellpadding="0"
+                           cellspacing="0"
+                           style="background:white;border-radius:10px;padding:40px;">
 
-                        verificationUrl + "\n\n" +
+                        <tr>
+                            <td align="center">
+                                <h1 style="color:#2563eb;">
+                                    LinkSnap 🚀
+                                </h1>
+                            </td>
+                        </tr>
 
-                        "This verification link will expire in 24 hours.\n\n" +
+                        <tr>
+                            <td>
 
-                        "If you did not create this account, you can safely ignore this email.\n\n" +
+                                <h2>Hello %s,</h2>
 
-                        "Features available after verification:\n" +
-                        "• Create Short Links\n" +
-                        "• Generate QR Codes\n" +
-                        "• Track Link Analytics\n" +
-                        "• Manage Your Links\n\n" +
+                                <p>
+                                    Welcome to <b>LinkSnap</b>.
+                                </p>
 
-                        "Thank you for choosing LinkSnap.\n\n" +
+                                <p>
+                                    Thank you for creating your account.
+                                    Click the button below to verify your email.
+                                </p>
 
-                        "Best Regards,\n" +
-                        "LinkSnap Team"
-        );
+                                <div style="text-align:center;margin:40px 0;">
 
-        mailSender.send(message);
+                                    <a href="%s"
+                                       style="
+                                       background:#2563eb;
+                                       color:white;
+                                       padding:14px 28px;
+                                       border-radius:8px;
+                                       text-decoration:none;
+                                       font-size:16px;
+                                       font-weight:bold;">
+
+                                        Verify Email
+
+                                    </a>
+
+                                </div>
+
+                                <p>
+                                    If the button doesn't work,
+                                    copy and paste the following link into your browser:
+                                </p>
+
+                                <p>
+                                    <a href="%s">%s</a>
+                                </p>
+
+                                <hr>
+
+                                <p>
+                                    This verification link will expire in
+                                    <b>24 hours</b>.
+                                </p>
+
+                                <p>
+                                    If you didn't create this account,
+                                    simply ignore this email.
+                                </p>
+
+                                <br>
+
+                                <p>
+                                    Regards,<br>
+                                    <b>Team LinkSnap</b>
+                                </p>
+
+                            </td>
+                        </tr>
+
+                    </table>
+
+                    </body>
+                    </html>
+                    """.formatted(
+                    username,
+                    verificationUrl,
+                    verificationUrl,
+                    verificationUrl
+            );
+
+            helper.setText(html, true);
+
+            mailSender.send(mimeMessage);
+
+        } catch (MessagingException | MailException e) {
+            throw new RuntimeException(
+                    "Failed to send verification email.",
+                    e
+            );
+        } catch (Exception e) {
+            throw new RuntimeException(
+                    "Unexpected error while sending email.",
+                    e
+            );
+        }
     }
 }
