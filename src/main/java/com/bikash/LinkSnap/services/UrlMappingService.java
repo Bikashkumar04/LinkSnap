@@ -180,7 +180,7 @@ public class UrlMappingService {
     }
 
 
-    //update shortLink
+    // Update short link
     public LinkResponse updateLink(
             Long id,
             UpdateUrlRequest request) {
@@ -193,13 +193,28 @@ public class UrlMappingService {
                         id,
                         currentUser
                 ).orElseThrow(() ->
-                        new RuntimeException(
-                                "Link not found"
-                        ));
+                        new RuntimeException("Link not found"));
 
-        urlMapping.setOriginalUrl(
-                request.getOriginalUrl()
-        );
+        // Update original URL
+        if (request.getOriginalUrl() != null &&
+                !request.getOriginalUrl().isBlank()) {
+
+            urlMapping.setOriginalUrl(
+                    request.getOriginalUrl()
+            );
+        }
+
+        // Update expiry only if provided
+        if (request.getExpiryType() != null) {
+
+            urlMapping.setExpiryType(
+                    request.getExpiryType()
+            );
+
+            urlMapping.setExpiresAt(
+                    calculateExpiry(request)
+            );
+        }
 
         UrlMapping updated =
                 repository.save(urlMapping);
@@ -484,8 +499,44 @@ public class UrlMappingService {
 
             case CUSTOM ->
                     dto.getCustomExpiryAt();
+            case EXPIRED_NOW ->
+                    LocalDateTime.now()
+                            .minusSeconds(1);
 
             default -> null;
+        };
+    }
+
+    private LocalDateTime calculateExpiry(UpdateUrlRequest request) {
+
+        if (request.getExpiryType() == null ||
+                request.getExpiryType() == ExpiryType.LIFETIME) {
+
+            return null;
+        }
+
+        return switch (request.getExpiryType()) {
+
+            case ONE_HOUR ->
+                    LocalDateTime.now().plusHours(1);
+
+            case ONE_DAY ->
+                    LocalDateTime.now().plusDays(1);
+
+            case ONE_WEEK ->
+                    LocalDateTime.now().plusWeeks(1);
+
+            case ONE_MONTH ->
+                    LocalDateTime.now().plusMonths(1);
+
+            case CUSTOM ->
+                    request.getCustomExpiryAt();
+
+            case EXPIRED_NOW ->
+                    LocalDateTime.now().minusSeconds(1);
+
+            case LIFETIME ->
+                    null;
         };
     }
 }

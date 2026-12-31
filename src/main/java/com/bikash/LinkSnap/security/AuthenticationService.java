@@ -8,11 +8,15 @@ import com.bikash.LinkSnap.entity.VerificationToken;
 import com.bikash.LinkSnap.repository.UserRepository;
 import com.bikash.LinkSnap.repository.VerificationTokenRepository;
 import com.bikash.LinkSnap.services.EmailService;
+import com.bikash.LinkSnap.dto.LoginResult;
+import org.springframework.security.authentication.BadCredentialsException;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+
 import org.springframework.security.authentication.AuthenticationManager;
-import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -20,6 +24,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.UUID;
+import java.util.Locale;
+import java.nio.charset.StandardCharsets;
 
 @Slf4j
 @Service
@@ -34,29 +40,30 @@ public class AuthenticationService {
     private final AuthenticationManager authenticationManager;
     private final JwtService jwtService;
     private final EmailService emailService;
+    private final RefreshTokenService refreshTokenService;
 
-    /**
-     * Registers a new user and sends a verification email.
-     */
+    // Register a new user
     @Transactional
-    public void register(RegisterRequest request) {
+    public String register(RegisterRequest request) {
 
-        log.info("Registering user with email: {}", request.getEmail());
+        String email = normalizeEmail(request.getEmail());
 
-        if (userRepository.existsByEmail(request.getEmail())) {
-            throw new IllegalArgumentException("Email is already registered.");
+        if (userRepository.existsByEmail(email)) {
+            throw new IllegalArgumentException(
+                    "Email is already registered."
+            );
         }
 
-        if (userRepository.existsByUsername(request.getUsername())) {
-            throw new IllegalArgumentException("Username is already taken.");
+        if (request.getPassword()
+                .getBytes(StandardCharsets.UTF_8).length > 72) {
+            throw new IllegalArgumentException(
+                    "Password must not exceed 72 bytes."
+            );
         }
-
 
         User user = User.builder()
-                .username(request.getUsername())
-                .email(request.getEmail())
+                .email(email)
                 .password(passwordEncoder.encode(request.getPassword()))
-                .role("USER")
                 .enabled(false)
                 .build();
 
@@ -65,94 +72,99 @@ public class AuthenticationService {
         String token = UUID.randomUUID().toString();
 
         VerificationToken verificationToken = new VerificationToken();
+
         verificationToken.setToken(token);
         verificationToken.setUser(user);
         verificationToken.setExpiryDate(
-                LocalDateTime.now().plusHours(VERIFICATION_EXPIRY_HOURS)
+                LocalDateTime.now()
+                        .plusHours(VERIFICATION_EXPIRY_HOURS)
         );
 
         verificationTokenRepository.save(verificationToken);
 
         emailService.sendVerificationEmail(
-                user.getUsername(),
                 user.getEmail(),
                 token
         );
 
-        log.info("Verification email sent to {}", user.getEmail());
+        log.info("Verification email sent to user ID: {}", user.getId());
+
+        return "Registration successful. Please verify your email.";
     }
 
-    /**
-     * Authenticates a user and returns a JWT token.
-     */
-    public AuthResponse login(LoginRequest request) {
+    // Authenticate user and generate JWT
+    @Transactional
+    public LoginResult login(LoginRequest request) {
+
+        String email = normalizeEmail(request.getEmail());
+
+        Authentication authentication =
+                authenticationManager.authenticate(
+                        new UsernamePasswordAuthenticationToken(
+                                email,
+                                request.getPassword()
+                        )
+                );
 
         User user = userRepository
-                .findByEmailOrUsername(
-                        request.getIdentifier(),
-                        request.getIdentifier()
-                )
+                .findByEmail(authentication.getName())
                 .orElseThrow(() ->
                         new BadCredentialsException(
-                                "Invalid email/username or password."
+                                "Invalid email or password"
                         ));
 
-        if (!user.isEnabled()) {
+        String accessToken =
+                jwtService.generateToken(user.getEmail());
+
+        String refreshToken =
+                refreshTokenService.createRefreshToken(user);
+
+        log.info("User ID: {} logged in successfully.",
+                user.getId());
+
+        return new LoginResult(
+                accessToken,
+                refreshToken
+        );
+    }
+
+    // Get currently authenticated user
+    public User getCurrentUser() {
+
+        Authentication authentication = SecurityContextHolder
+                .getContext()
+                .getAuthentication();
+
+        if (authentication == null ||
+                !authentication.isAuthenticated()) {
+
             throw new IllegalStateException(
-                    "Please verify your email before logging in."
+                    "User is not authenticated."
             );
         }
 
-        authenticationManager.authenticate(
-                new UsernamePasswordAuthenticationToken(
-                        request.getIdentifier(),
-                        request.getPassword()
-                )
-        );
+        String email = authentication.getName();
 
-        String jwtToken = jwtService.generateToken(user.getEmail());
-
-        log.info("User {} logged in successfully.", user.getEmail());
-
-        return new AuthResponse(jwtToken);
-    }
-
-    /**
-     * Returns the currently authenticated user.
-     */
-    public User getCurrentUser() {
-
-        String username = SecurityContextHolder
-                .getContext()
-                .getAuthentication()
-                .getName();
-
-        return userRepository
-                .findByEmailOrUsername(username, username)
+        return userRepository.findByEmail(email)
                 .orElseThrow(() ->
                         new IllegalStateException(
                                 "Authenticated user not found."
                         ));
     }
 
-    /**
-     * Verifies a user's email address using the verification token.
-     */
+    // Verify email address
     @Transactional
     public void verifyEmail(String token) {
 
         VerificationToken verificationToken =
-                verificationTokenRepository
-                        .findByToken(token)
+                verificationTokenRepository.findByToken(token)
                         .orElseThrow(() ->
                                 new IllegalArgumentException(
                                         "Invalid verification token."
                                 ));
 
-        if (verificationToken.getExpiryDate()
-                .isBefore(LocalDateTime.now())) {
-
-            verificationTokenRepository.delete(verificationToken);
+        if (!verificationToken.getExpiryDate()
+                .isAfter(LocalDateTime.now())) {
 
             throw new IllegalStateException(
                     "Verification link has expired."
@@ -161,17 +173,43 @@ public class AuthenticationService {
 
         User user = verificationToken.getUser();
 
-        if (user.isEnabled()) {
-            verificationTokenRepository.delete(verificationToken);
-            return;
+        if (!user.isEnabled()) {
+
+            user.setEnabled(true);
+
+            userRepository.save(user);
         }
-
-        user.setEnabled(true);
-
-        userRepository.save(user);
 
         verificationTokenRepository.delete(verificationToken);
 
-        log.info("User {} verified successfully.", user.getEmail());
+        log.info("User ID: {} verified successfully.", user.getId());
+    }
+
+    // Normalize email before registration and login
+    private String normalizeEmail(String email) {
+
+        return email.trim().toLowerCase(Locale.ROOT);
+    }
+
+    public LoginResult refresh(String refreshToken) {
+
+        RefreshTokenService.RotatedToken rotatedToken =
+                refreshTokenService.rotateRefreshToken(refreshToken);
+
+        String accessToken =
+                jwtService.generateToken(rotatedToken.email());
+
+        return new LoginResult(
+                accessToken,
+                rotatedToken.refreshToken()
+        );
+    }
+
+    public void logout(String refreshToken) {
+
+        if (refreshToken != null && !refreshToken.isBlank()) {
+
+            refreshTokenService.revokeRefreshToken(refreshToken);
+        }
     }
 }

@@ -6,5 +6,6 @@ public enum ExpiryType {
     ONE_DAY,
     ONE_WEEK,
     ONE_MONTH,
-    CUSTOM
+    CUSTOM,
+    EXPIRED_NOW
 }

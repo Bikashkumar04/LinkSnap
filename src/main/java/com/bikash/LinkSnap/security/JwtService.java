@@ -1,9 +1,11 @@
 package com.bikash.LinkSnap.security;
 
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.SignatureAlgorithm;
+import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Service;
@@ -20,27 +22,38 @@ public class JwtService {
     @Value("${security.jwt.expiration-time}")
     private long jwtExpiration;
 
+    // Generate signing key
     private SecretKey getSigningKey() {
-        return Keys.hmacShaKeyFor(secretKey.getBytes());
+
+        byte[] keyBytes = Decoders.BASE64.decode(secretKey);
+
+        return Keys.hmacShaKeyFor(keyBytes);
     }
 
+    // Generate JWT
     public String generateToken(String email) {
+
+        Date now = new Date();
 
         return Jwts.builder()
                 .subject(email)
-                .issuedAt(new Date())
-                .expiration(new Date(System.currentTimeMillis() + jwtExpiration))
-                .signWith(getSigningKey())
+                .issuedAt(now)
+                .expiration(new Date(
+                        now.getTime() + jwtExpiration
+                ))
+                .signWith(getSigningKey(), Jwts.SIG.HS256)
                 .compact();
     }
 
-    public String extractUsername(String token) {
+    // Extract email from JWT
+    public String extractEmail(String token) {
 
-        return extractAllClaims(token)
-                .getSubject();
+        return extractAllClaims(token).getSubject();
     }
 
+    // Parse claims and verify signature
     private Claims extractAllClaims(String token) {
+
         return Jwts.parser()
                 .verifyWith(getSigningKey())
                 .build()
@@ -48,21 +61,24 @@ public class JwtService {
                 .getPayload();
     }
 
+    // Validate JWT
     public boolean isTokenValid(
             String token,
-            UserDetails userDetails
-    ) {
+            UserDetails userDetails) {
 
-        String username = extractUsername(token);
+        try {
 
-        return username.equals(userDetails.getUsername())
-                && !isTokenExpired(token);
-    }
+            Claims claims = extractAllClaims(token);
 
-    private boolean isTokenExpired(String token) {
+            return userDetails.isEnabled()
+                    && userDetails.getUsername()
+                    .equals(claims.getSubject())
+                    && claims.getExpiration() != null
+                    && claims.getExpiration().after(new Date());
 
-        return extractAllClaims(token)
-                .getExpiration()
-                .before(new Date());
+        } catch (JwtException | IllegalArgumentException e) {
+
+            return false;
+        }
     }
 }

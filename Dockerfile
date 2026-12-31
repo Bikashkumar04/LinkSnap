@@ -1,37 +1,31 @@
-# Use a Maven image with Java 21 to build the Spring Boot app
+# -------- BUILD STAGE --------
 FROM eclipse-temurin:21-jdk AS build
 
-# Set the working directory
 WORKDIR /app
 
-# Copy the Maven wrapper and project files
 COPY .mvn .mvn
 COPY mvnw .
 COPY pom.xml .
 
-# Make Maven wrapper executable
 RUN chmod +x mvnw
 
-# Download all dependencies
-RUN ./mvnw dependency:go-offline
+# Download dependencies (better approach)
+RUN ./mvnw clean package -DskipTests || true
 
-# Copy the source code
+# Copy source after dependencies
 COPY src ./src
 
-# Build the application
+# Final build
 RUN ./mvnw clean package -DskipTests
 
-# Use a Java 21 runtime image to run the application
+# -------- RUN STAGE --------
 FROM eclipse-temurin:21-jre
 
-# Set the working directory
 WORKDIR /app
 
-# Copy the built JAR from the build stage
-COPY --from=build /app/target/*.jar app.jar
+# Copy already built jar (IMPORTANT)
+COPY target/LinkSnap-0.0.1-SNAPSHOT.jar app.jar
 
-# Expose the application port
 EXPOSE 8080
 
-# Start the Spring Boot application
 ENTRYPOINT ["java", "-jar", "app.jar"]

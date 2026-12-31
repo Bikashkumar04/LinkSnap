@@ -12,4 +12,6 @@ public class LinkResponse {
     private String shortCode;
     private Long clickCount;
     private LocalDateTime createdAt;
+    private ExpiryType expiryType;
+    private LocalDateTime expiresAt;
 }

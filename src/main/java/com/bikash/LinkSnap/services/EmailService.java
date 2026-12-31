@@ -3,14 +3,17 @@ package com.bikash.LinkSnap.services;
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.MailException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
 
+import java.io.UnsupportedEncodingException;
 
-
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class EmailService {
@@ -24,7 +27,6 @@ public class EmailService {
     private String fromEmail;
 
     public void sendVerificationEmail(
-            String username,
             String email,
             String token) {
 
@@ -37,7 +39,9 @@ public class EmailService {
                     mailSender.createMimeMessage();
 
             MimeMessageHelper helper =
-                    new MimeMessageHelper(mimeMessage, true, "UTF-8");
+                    new MimeMessageHelper(
+                            mimeMessage, true, "UTF-8"
+                    );
 
             helper.setFrom(fromEmail, "LinkSnap");
             helper.setTo(email);
@@ -65,7 +69,7 @@ public class EmailService {
                         <tr>
                             <td>
 
-                                <h2>Hello %s,</h2>
+                                <h2>Hello,</h2>
 
                                 <p>
                                     Welcome to <b>LinkSnap</b>.
@@ -130,7 +134,6 @@ public class EmailService {
                     </body>
                     </html>
                     """.formatted(
-                    username,
                     verificationUrl,
                     verificationUrl,
                     verificationUrl
@@ -140,15 +143,16 @@ public class EmailService {
 
             mailSender.send(mimeMessage);
 
-        } catch (MessagingException | MailException e) {
-            throw new RuntimeException(
-                    "Failed to send verification email.",
-                    e
-            );
-        } catch (Exception e) {
-            throw new RuntimeException(
-                    "Unexpected error while sending email.",
-                    e
+            log.info("Verification email sent successfully.");
+
+        } catch (MessagingException |
+                 MailException |
+                 UnsupportedEncodingException e) {
+
+            log.error("Failed to send verification email.", e);
+
+            throw new IllegalStateException(
+                    "Failed to send verification email.", e
             );
         }
     }

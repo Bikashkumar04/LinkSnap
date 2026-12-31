@@ -2,6 +2,9 @@ spring:
   application:
     name: LinkSnap
 
+  cookie:
+    secure: ${COOKIE_SECURE:false}
+
   datasource:
     url: ${DATASOURCE_URL}
     username: ${DATASOURCE_USERNAME}
