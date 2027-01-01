@@ -1,5 +1,9 @@
 package com.bikash.LinkSnap;
 
+import com.google.zxing.BinaryBitmap;
+import com.google.zxing.MultiFormatReader;
+import com.google.zxing.client.j2se.BufferedImageLuminanceSource;
+import com.google.zxing.common.HybridBinarizer;
 import com.bikash.LinkSnap.security.ExpiredTokenCleanup;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.io.Encoders;
@@ -15,6 +19,8 @@ import org.springframework.test.context.DynamicPropertySource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import javax.imageio.ImageIO;
+import java.io.ByteArrayInputStream;
 import javax.crypto.SecretKey;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -24,13 +30,16 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -178,6 +187,134 @@ class SecurityIntegrationTests {
         assertThat(top.get(0).path("shortCode").asString())
                 .isNotEqualTo(jdbc.queryForObject("SELECT short_code FROM url_mappings WHERE id = ?", String.class, id));
         assertThat(stats.path("totalLinks").asLong()).isEqualTo(1);
+    }
+
+    @Test
+    void concurrentAliasCreationIsAtomicAndAutomaticCodesAreUnique() throws Exception {
+        Session session = login(createAccount(), PASSWORD);
+        String alias = "alias-" + UUID.randomUUID();
+        try (var executor = Executors.newFixedThreadPool(8)) {
+            var requests = new ArrayList<Future<HttpResponse<String>>>();
+            CountDownLatch start = new CountDownLatch(1);
+            for (int index = 0; index < 8; index++) {
+                requests.add(executor.submit(() -> {
+                    start.await();
+                    return post("/url-mapping/shorten", Map.of("originalUrl", "https://example.invalid", "customAlias", alias),
+                            null, session, true);
+                }));
+            }
+            start.countDown();
+            int created = 0;
+            for (var result : requests) {
+                int code = result.get(15, TimeUnit.SECONDS).statusCode();
+                assertThat(code).isIn(200, 409);
+                if (code == 200) {
+                    created++;
+                }
+            }
+            assertThat(created).isEqualTo(1);
+            assertThat(json.readTree(get("/url-mapping/my-links", session.accessToken()).body())).hasSize(1);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM url_mappings WHERE short_code IS NULL",
+                    Long.class)).isZero();
+
+            var automatic = new ArrayList<Future<HttpResponse<String>>>();
+            for (int index = 0; index < 8; index++) {
+                automatic.add(executor.submit(() -> post("/url-mapping/shorten",
+                        Map.of("originalUrl", "https://example.invalid"), null, session, true)));
+            }
+            var codes = new HashSet<String>();
+            for (var result : automatic) {
+                var response = result.get(15, TimeUnit.SECONDS);
+                assertStatus(response, 200);
+                assertThat(codes.add(json.readTree(response.body()).path("shortCode").asString())).isTrue();
+            }
+        }
+    }
+
+    @Test
+    void redirectsKeepClickCountsAndHistoryConsistentAndSupportDeletion() throws Exception {
+        Account account = createAccount();
+        Session session = login(account, PASSWORD);
+        long id = insertLink(account.id());
+        String code = jdbc.queryForObject("SELECT short_code FROM url_mappings WHERE id = ?", String.class, id);
+        String path = "/url-mapping/" + id;
+
+        try (var executor = Executors.newFixedThreadPool(12)) {
+            var results = new java.util.ArrayList<java.util.concurrent.Future<HttpResponse<String>>>();
+            for (int index = 0; index < 24; index++) {
+                results.add(executor.submit(() -> get("/" + code, null)));
+            }
+            for (var result : results) {
+                var redirect = result.get(15, TimeUnit.SECONDS);
+                assertStatus(redirect, 302);
+                assertThat(redirect.headers().firstValue("Location")).contains("https://example.invalid");
+            }
+        }
+
+        var analytics = json.readTree(get(path + "/analytics", session.accessToken()).body());
+        assertThat(analytics.path("clickCount").asLong()).isEqualTo(24);
+        var stats = json.readTree(get("/Dashboard/stats", session.accessToken()).body());
+        assertThat(stats.path("totalClicks").asLong()).isEqualTo(24);
+        var history = get(path + "/click-history?page=0&size=10", session.accessToken());
+        assertThat(history.headers().firstValue("X-Has-Next-Page")).contains("true");
+        assertThat(json.readTree(history.body())).hasSize(10);
+        var last = get(path + "/click-history?page=2&size=10", session.accessToken());
+        assertThat(last.headers().firstValue("X-Has-Next-Page")).contains("false");
+        assertThat(json.readTree(last.body())).hasSize(4);
+
+        assertStatus(send("PUT", path, Map.of("expiryType", "EXPIRED_NOW"), null, session, true), 200);
+        assertStatus(get("/" + code, null), 410);
+        assertThat(jdbc.queryForObject("SELECT click_count FROM url_mappings WHERE id = ?", Long.class, id))
+                .isEqualTo(24);
+        assertStatus(send("DELETE", path, null, null, session, true), 200);
+        assertStatus(get("/" + code, null), 404);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM click_event WHERE url_mapping_id = ?", Long.class, id))
+                .isZero();
+    }
+
+    @Test
+    void validatesDestinationsAndExpiryAndReturnsDecodableQrAndPages() throws Exception {
+        Session session = login(createAccount(), PASSWORD);
+        String alias = "qr-" + UUID.randomUUID();
+        assertStatus(post("/url-mapping/shorten", Map.of("originalUrl", "not a URL"), null, session, true), 400);
+        assertStatus(post("/url-mapping/shorten",
+                Map.of("originalUrl", "https://example.invalid", "customAlias", "actuator"), null, session, true), 400);
+        assertStatus(post("/url-mapping/shorten",
+                Map.of("originalUrl", "https://example.invalid", "expiryType", "CUSTOM"), null, session, true), 400);
+        var link = post("/url-mapping/shorten",
+                Map.of("originalUrl", "https://example.invalid", "customAlias", alias), null, session, true);
+        assertStatus(link, 200);
+        String expected = "http://localhost:8080/" + alias;
+        assertThat(json.readTree(link.body()).path("shortUrl").asString()).isEqualTo(expected);
+        assertStatus(post("/url-mapping/shorten", Map.of("originalUrl", "https://example.invalid/other"),
+                null, session, true), 200);
+        var firstPage = get("/url-mapping/my-links?page=0&size=1", session.accessToken());
+        assertThat(firstPage.headers().firstValue("X-Has-Next-Page")).contains("true");
+        var secondPage = get("/url-mapping/my-links?page=1&size=1", session.accessToken());
+        assertThat(secondPage.headers().firstValue("X-Has-Next-Page")).contains("false");
+        assertStatus(get("/url-mapping/my-links?size=101", session.accessToken()), 400);
+        long id = json.readTree(secondPage.body()).get(0).path("id").asLong();
+        String path = "/url-mapping/" + id;
+        assertStatus(send("PUT", path, Map.of("expiryType", "CUSTOM"), null, session, true), 400);
+        var qrRequest = HttpRequest.newBuilder(uri(path + "/qr"))
+                .header("Authorization", "Bearer " + session.accessToken()).build();
+        var qr = client.send(qrRequest, HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(qr.statusCode()).isEqualTo(200);
+        var pixels = new BufferedImageLuminanceSource(ImageIO.read(new ByteArrayInputStream(qr.body())));
+        assertThat(new MultiFormatReader().decode(new BinaryBitmap(new HybridBinarizer(pixels))).getText())
+                .isEqualTo(expected);
+    }
+
+    @Test
+    void exposesHealthWithoutRevealingDetailsOrSensitiveActuatorEndpoints() throws Exception {
+        var health = get("/actuator/health", null);
+        assertStatus(health, 200);
+        JsonNode healthBody = json.readTree(health.body());
+        assertThat(healthBody.path("status").asString()).isEqualTo("UP");
+        assertThat(healthBody.has("components")).isFalse();
+        assertStatus(get("/actuator/health/liveness", null), 200);
+        assertStatus(get("/actuator/health/readiness", null), 200);
+        assertStatus(get("/actuator/env", login(createAccount(), PASSWORD).accessToken()), 403);
     }
 
     @Test

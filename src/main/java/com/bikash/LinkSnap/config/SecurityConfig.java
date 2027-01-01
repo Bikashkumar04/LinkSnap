@@ -2,6 +2,7 @@ package com.bikash.LinkSnap.config;
 
 import com.bikash.LinkSnap.exception.AccountApiError;
 import com.bikash.LinkSnap.security.JwtAuthenticationFilter;
+import com.bikash.LinkSnap.security.PublicRequestRateLimitFilter;
 
 import lombok.RequiredArgsConstructor;
 
@@ -31,6 +32,7 @@ import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+import org.springframework.web.filter.CorsFilter;
 
 import java.util.List;
 
@@ -49,7 +51,9 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain securityFilterChain(
-            HttpSecurity http) throws Exception {
+            HttpSecurity http,
+            @Value("${app.rate-limit.auth-per-minute:0}") int authLimit,
+            @Value("${app.rate-limit.redirect-per-minute:0}") int redirectLimit) throws Exception {
 
         CookieCsrfTokenRepository csrfRepository =
                 CookieCsrfTokenRepository.withHttpOnlyFalse();
@@ -110,6 +114,12 @@ public class SecurityConfig {
                         ).permitAll()
 
                         .requestMatchers(
+                                HttpMethod.GET, "/actuator/health", "/actuator/health/liveness",
+                                "/actuator/health/readiness"
+                        ).permitAll()
+                        .requestMatchers("/actuator", "/actuator/**").denyAll()
+
+                        .requestMatchers(
                                 HttpMethod.GET, "/{shortCode}"
                         ).permitAll()
 
@@ -133,6 +143,7 @@ public class SecurityConfig {
                 })
 
                 // JWT authentication filter
+                .addFilterAfter(new PublicRequestRateLimitFilter(authLimit, redirectLimit), CorsFilter.class)
                 .addFilterBefore(
                         jwtAuthenticationFilter,
                         UsernamePasswordAuthenticationFilter.class
@@ -185,6 +196,7 @@ public class SecurityConfig {
         );
 
         configuration.setAllowCredentials(true);
+        configuration.setExposedHeaders(List.of("X-Has-Next-Page", "Retry-After"));
 
         UrlBasedCorsConfigurationSource source =
                 new UrlBasedCorsConfigurationSource();

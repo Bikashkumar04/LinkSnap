@@ -244,7 +244,7 @@ class GoogleOAuthIntegrationTests {
         jdbc.update("INSERT INTO " + schema + ".app_users (email, password, enabled, created_at, updated_at) "
                 + "VALUES (?, ?, true, now(), now())", oldEmail, passwordHash);
 
-        Flyway upgraded = Flyway.configure().dataSource(dataSource).schemas(schema).load();
+        Flyway upgraded = Flyway.configure().dataSource(dataSource).schemas(schema).target("5").load();
         upgraded.migrate();
         assertThat(upgraded.info().current().getVersion().getVersion()).isEqualTo("5");
         assertThat(jdbc.queryForObject("SELECT password FROM " + schema + ".app_users WHERE email = ?",

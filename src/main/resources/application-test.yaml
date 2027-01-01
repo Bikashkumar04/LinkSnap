@@ -1,0 +1,6 @@
+app:
+  auth:
+    cleanup-cron: "-"
+  rate-limit:
+    auth-per-minute: 0
+    redirect-per-minute: 0

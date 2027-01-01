@@ -25,7 +25,7 @@ public class ClickEvent {
 
     private String userAgent;
 
-    @ManyToOne
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "url_mapping_id")
     private UrlMapping urlMapping;
 }

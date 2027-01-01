@@ -2,9 +2,6 @@ spring:
   application:
     name: LinkSnap
 
-  config:
-    import: optional:file:.env[.properties]
-
   datasource:
     url: ${DATASOURCE_URL}
     username: ${DATASOURCE_USERNAME}
@@ -13,25 +10,23 @@ spring:
 
   flyway:
     enabled: true
-    baseline-on-migrate: true
+    baseline-on-migrate: false
     baseline-version: 1
     locations: classpath:db/migration
 
   jpa:
     hibernate:
       ddl-auto: validate
-    show-sql: true
-    properties:
-      hibernate:
-        format_sql: true
+    open-in-view: false
+    show-sql: false
 
   sql:
     init:
       mode: never
 
   mail:
-    host: smtp-relay.brevo.com
-    port: 587
+    host: ${SMTP_HOST:smtp-relay.brevo.com}
+    port: ${SMTP_PORT:587}
     username: ${MAIL_USERNAME}
     password: ${MAIL_PASSWORD}
     protocol: smtp
@@ -56,6 +51,9 @@ app:
     frontend-callback-url: ${GOOGLE_FRONTEND_CALLBACK_URL:${frontend.url}/auth/google/callback}
 
 server:
+  error:
+    include-message: never
+    include-stacktrace: never
   servlet:
     session:
       timeout: 5m
@@ -78,3 +76,25 @@ frontend:
 
 backend:
   url: ${BACKEND_URL}
+
+management:
+  health:
+    mail:
+      enabled: false
+  endpoints:
+    access:
+      default: none
+    web:
+      exposure:
+        include: health
+      discovery:
+        enabled: false
+  endpoint:
+    health:
+      access: read-only
+      show-details: never
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db

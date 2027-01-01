@@ -1,482 +1,252 @@
 package com.bikash.LinkSnap.services;
 
-import com.bikash.LinkSnap.dto.*;
+import com.bikash.LinkSnap.dto.ClickEventResponse;
+import com.bikash.LinkSnap.dto.DashboardStatsResponse;
+import com.bikash.LinkSnap.dto.ExpiryType;
+import com.bikash.LinkSnap.dto.LinkResponse;
+import com.bikash.LinkSnap.dto.QrCodeResponse;
+import com.bikash.LinkSnap.dto.TopLinkResponse;
+import com.bikash.LinkSnap.dto.UpdateUrlRequest;
+import com.bikash.LinkSnap.dto.UrlAnalyticsResponse;
+import com.bikash.LinkSnap.dto.UrlMappingDto;
 import com.bikash.LinkSnap.entity.UrlMapping;
-import com.bikash.LinkSnap.entity.User;
 import com.bikash.LinkSnap.repository.ClickEventRepository;
+import com.bikash.LinkSnap.repository.LinkWriteRepository;
 import com.bikash.LinkSnap.repository.UrlMappingRepository;
 import com.bikash.LinkSnap.security.AuthenticationService;
 import com.bikash.LinkSnap.util.Base62Encoder;
 import lombok.RequiredArgsConstructor;
-import org.modelmapper.ModelMapper;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Slice;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.util.UriComponentsBuilder;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.time.LocalDateTime;
-import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
 public class UrlMappingService {
 
-    private final UrlMappingRepository repository;
-    private final Base62Encoder base62Encoder;
-    private final AuthenticationService authenticationService;
-    private final ModelMapper modelMapper;
+    private static final int MAX_GENERATED_CODE_ATTEMPTS = 32;
+    private static final Set<String> RESERVED_CODES = Set.of("actuator", "error");
 
+    private final UrlMappingRepository links;
+    private final LinkWriteRepository linkWrites;
+    private final ClickEventRepository clicks;
+    private final AuthenticationService authenticationService;
+    private final QRCodeService qrCodeService;
 
     @Value("${backend.url}")
     private String backendUrl;
 
-    public UrlMappingDto shortenUrl(UrlMappingDto dto) {
+    @Transactional
+    public UrlMappingDto shortenUrl(UrlMappingDto request) {
+        long ownerId = currentUserId();
+        String destination = validateDestination(request.getOriginalUrl()).toString();
+        String alias = validateAlias(request.getCustomAlias());
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime expiresAt = calculateExpiry(request.getExpiryType(), request.getCustomExpiryAt(), now);
 
-        User currentUser =
-                authenticationService.getCurrentUser();
-
-        validateExpiry(dto);
-
-        UrlMapping urlMapping =
-                new UrlMapping();
-
-        urlMapping.setOriginalUrl(
-                dto.getOriginalUrl()
-        );
-
-        urlMapping.setUser(currentUser);
-
-        urlMapping.setExpiryType(
-                dto.getExpiryType()
-        );
-
-        urlMapping.setExpiresAt(
-                calculateExpiry(dto)
-        );
-
-        UrlMapping saved =
-                repository.save(urlMapping);
-
-        String shortCode;
-
-        if (dto.getCustomAlias() != null
-                && !dto.getCustomAlias().isBlank()) {
-
-            if (repository.findByShortCode(
-                    dto.getCustomAlias()
-            ).isPresent()) {
-
-                throw new RuntimeException(
-                        "Alias already exists"
-                );
+        // An alias may already occupy an automatically generated code. Advance the sequence and try again.
+        for (int attempt = 0; attempt < MAX_GENERATED_CODE_ATTEMPTS; attempt++) {
+            long id = linkWrites.nextLinkId();
+            String code = alias == null ? Base62Encoder.encode(id) : alias;
+            if (RESERVED_CODES.contains(code)) {
+                continue;
             }
-
-            shortCode = dto.getCustomAlias();
-
-        } else {
-
-            shortCode =
-                    base62Encoder.encode(
-                            saved.getId()
-                    );
+            if (linkWrites.insert(id, ownerId, destination, code, request.getExpiryType(), expiresAt, now)) {
+                UrlMappingDto response = new UrlMappingDto();
+                response.setOriginalUrl(destination);
+                response.setCustomAlias(request.getCustomAlias());
+                response.setExpiryType(request.getExpiryType());
+                response.setCustomExpiryAt(expiresAt);
+                response.setShortCode(code);
+                response.setShortUrl(shortUrl(code));
+                return response;
+            }
+            if (alias != null) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Alias already exists");
+            }
         }
-
-        saved.setShortCode(shortCode);
-
-        saved = repository.save(saved);
-
-        UrlMappingDto response =
-                new UrlMappingDto();
-
-        response.setOriginalUrl(
-                saved.getOriginalUrl()
-        );
-
-        response.setCustomAlias(
-                dto.getCustomAlias()
-        );
-
-        response.setExpiryType(
-                saved.getExpiryType()
-        );
-
-        response.setCustomExpiryAt(
-                saved.getExpiresAt()
-        );
-
-        response.setShortCode(
-                saved.getShortCode()
-        );
-
-        response.setShortUrl(
-                backendUrl
-                        + saved.getShortCode()
-        );
-
-        return response;
+        throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Unable to allocate a short code");
     }
 
-
-    // this method will return all the URL mappings created by the currently authenticated user
-    // for example id	username
-    //1	bikash
-    //2	john
-    public List<LinkResponse> getMyLinks() {
-
-        User currentUser =
-                authenticationService.getCurrentUser();
-
-        return repository.findByUser(currentUser)
-                .stream()
-                .map(url ->
-                        modelMapper.map(
-                                url,
-                                LinkResponse.class
-                        )
-                )
-                .toList();
+    @Transactional
+    public URI recordRedirect(String shortCode, String ipAddress, String userAgent) {
+        LocalDateTime now = LocalDateTime.now();
+        String destination = linkWrites.recordClick(shortCode, now, fitColumn(ipAddress), fitColumn(userAgent))
+                .orElseThrow(() -> links.existsByShortCode(shortCode)
+                        ? new ResponseStatusException(HttpStatus.GONE, "Link expired")
+                        : linkNotFound());
+        // A previously stored invalid destination rolls back the count and event.
+        return validateDestination(destination);
     }
 
+    public Slice<LinkResponse> getMyLinks(int page, int size) {
+        return links.findOwnedLinks(currentUserId(), pageRequest(page, size));
+    }
 
-    //Get Single Link
     public LinkResponse getLink(Long id) {
-
-        UrlMapping urlMapping = requireOwnedLink(id);
-
-        return modelMapper.map(
-                urlMapping,
-                LinkResponse.class
-        );
+        return toLinkResponse(requireOwnedLink(id));
     }
 
-
-    //delete shortLink
-
+    @Transactional
     public void deleteLink(Long id) {
-
-        UrlMapping urlMapping = requireOwnedLink(id);
-
-        repository.delete(urlMapping);
+        links.delete(requireOwnedLinkForUpdate(id));
     }
 
-
-    // Update short link
-    public LinkResponse updateLink(
-            Long id,
-            UpdateUrlRequest request) {
-
-        UrlMapping urlMapping = requireOwnedLink(id);
-
-        // Update original URL
-        if (request.getOriginalUrl() != null &&
-                !request.getOriginalUrl().isBlank()) {
-
-            urlMapping.setOriginalUrl(
-                    request.getOriginalUrl()
-            );
+    @Transactional
+    public LinkResponse updateLink(Long id, UpdateUrlRequest request) {
+        UrlMapping link = requireOwnedLinkForUpdate(id);
+        if (request.getOriginalUrl() != null) {
+            link.setOriginalUrl(validateDestination(request.getOriginalUrl()).toString());
         }
-
-        // Update expiry only if provided
         if (request.getExpiryType() != null) {
-
-            urlMapping.setExpiryType(
-                    request.getExpiryType()
-            );
-
-            urlMapping.setExpiresAt(
-                    calculateExpiry(request)
-            );
+            LocalDateTime now = LocalDateTime.now();
+            link.setExpiresAt(calculateExpiry(request.getExpiryType(), request.getCustomExpiryAt(), now));
+            link.setExpiryType(request.getExpiryType());
+        } else if (request.getCustomExpiryAt() != null) {
+            throw new IllegalArgumentException("Select CUSTOM to set a custom expiry date.");
         }
-
-        UrlMapping updated =
-                repository.save(urlMapping);
-
-        return modelMapper.map(
-                updated,
-                LinkResponse.class
-        );
+        return toLinkResponse(link);
     }
 
-    public UrlAnalyticsResponse getAnalytics(
-            Long id) {
-
-        UrlMapping urlMapping = requireOwnedLink(id);
-
-        return UrlAnalyticsResponse
-                .builder()
-                .originalUrl(
-                        urlMapping.getOriginalUrl()
-                )
-                .shortCode(
-                        urlMapping.getShortCode()
-                )
-                .clickCount(
-                        urlMapping.getClickCount()
-                )
-                .createdAt(
-                        urlMapping.getCreatedAt()
-                )
-                .expiryType(
-                        urlMapping.getExpiryType()
-                )
-                .expiresAt(
-                        urlMapping.getExpiresAt()
-                )
-                .expired(
-                        urlMapping.getExpiresAt() != null
-                                &&
-                                LocalDateTime.now()
-                                        .isAfter(
-                                                urlMapping.getExpiresAt()
-                                        )
-                )
+    public UrlAnalyticsResponse getAnalytics(Long id) {
+        UrlMapping link = requireOwnedLink(id);
+        LocalDateTime expiry = link.getExpiresAt();
+        return UrlAnalyticsResponse.builder()
+                .originalUrl(link.getOriginalUrl())
+                .shortCode(link.getShortCode())
+                .clickCount(link.getClickCount())
+                .createdAt(link.getCreatedAt())
+                .expiryType(link.getExpiryType())
+                .expiresAt(expiry)
+                .expired(expiry != null && !expiry.isAfter(LocalDateTime.now()))
                 .build();
     }
-
-
 
     public DashboardStatsResponse getDashboardStats() {
-
-        User currentUser =
-                authenticationService.getCurrentUser();
-
-        List<UrlMapping> urls =
-                repository.findByUser(currentUser);
-
-        long totalLinks = urls.size();
-
-        long totalClicks = urls.stream()
-                .mapToLong(
-                        UrlMapping::getClickCount
-                )
-                .sum();
-
-        long expiredLinks = urls.stream()
-                .filter(url ->
-                        url.getExpiresAt() != null
-                                &&
-                                LocalDateTime.now()
-                                        .isAfter(
-                                                url.getExpiresAt()
-                                        ))
-                .count();
-
-        long activeLinks =
-                totalLinks - expiredLinks;
-
-        return DashboardStatsResponse
-                .builder()
-                .totalLinks(totalLinks)
-                .totalClicks(totalClicks)
-                .activeLinks(activeLinks)
-                .expiredLinks(expiredLinks)
-                .build();
+        return links.summarizeOwnedLinks(currentUserId(), LocalDateTime.now());
     }
-
-
 
     public List<TopLinkResponse> getTopLinks() {
-
-        User currentUser =
-                authenticationService.getCurrentUser();
-
-        return repository.findByUser(currentUser)
-                .stream()
-                .sorted(
-                        Comparator.comparing(
-                                UrlMapping::getClickCount
-                        ).reversed()
-                )
-                .limit(5)
-                .map(url ->
-                        TopLinkResponse.builder()
-                                .id(url.getId())
-                                .shortCode(
-                                        url.getShortCode()
-                                )
-                                .originalUrl(
-                                        url.getOriginalUrl()
-                                )
-                                .clickCount(
-                                        url.getClickCount()
-                                )
-                                .build()
-                )
-                .toList();
+        return links.findTopLinks(currentUserId(), PageRequest.of(0, 5));
     }
 
-
-
-    private final ClickEventRepository clickEventRepository;
-
-    public List<ClickEventResponse>
-    getClickHistory(Long id) {
-
-        UrlMapping urlMapping = requireOwnedLink(id);
-
-        return clickEventRepository
-                .findByUrlMapping(urlMapping)
-                .stream()
-                .map(event ->
-                        ClickEventResponse
-                                .builder()
-                                .clickTime(
-                                        event.getClickTime()
-                                )
-                                .ipAddress(
-                                        event.getIpAddress()
-                                )
-                                .userAgent(
-                                        event.getUserAgent()
-                                )
-                                .build()
-                )
-                .toList();
+    public Slice<ClickEventResponse> getClickHistory(Long id, int page, int size) {
+        if (!links.existsByIdAndUserIdAndShortCodeIsNotNull(id, currentUserId())) {
+            throw linkNotFound();
+        }
+        return clicks.findHistory(id, pageRequest(page, size));
     }
-
-
-
-
-    //QR code generation
-    private final QRCodeService qrCodeService;
 
     public byte[] generateQrCode(Long id) {
-
-        UrlMapping urlMapping = requireOwnedLink(id);
-
-        String shortUrl =
-                backendUrl
-                        + urlMapping.getShortCode();
-
-        return qrCodeService.generateQRCode(
-                shortUrl
-        );
+        return qrCodeService.generateQRCode(shortUrl(requireOwnedLink(id).getShortCode()));
     }
-
 
     public QrCodeResponse getQrInfo(Long id) {
-
-        UrlMapping url = requireOwnedLink(id);
-
+        UrlMapping link = requireOwnedLink(id);
         return QrCodeResponse.builder()
-                .originalUrl(
-                        url.getOriginalUrl()
-                )
-                .shortCode(
-                        url.getShortCode()
-                )
-                .shortUrl(
-                        backendUrl
-                                + url.getShortCode()
-                )
-                .clickCount(
-                        url.getClickCount()
-                )
+                .originalUrl(link.getOriginalUrl())
+                .shortCode(link.getShortCode())
+                .shortUrl(shortUrl(link.getShortCode()))
+                .clickCount(link.getClickCount())
                 .build();
-    }
-
-
-    private void validateExpiry(
-            UrlMappingDto dto) {
-
-        if (dto.getExpiryType() ==
-                ExpiryType.CUSTOM &&
-                dto.getCustomExpiryAt() == null) {
-
-            throw new RuntimeException(
-                    "Custom expiry date required"
-            );
-        }
-
-        if (dto.getCustomExpiryAt() != null &&
-                dto.getCustomExpiryAt()
-                        .isBefore(
-                                LocalDateTime.now()
-                        )) {
-
-            throw new RuntimeException(
-                    "Expiry date must be in future"
-            );
-        }
-    }
-
-
-    private LocalDateTime calculateExpiry(
-            UrlMappingDto dto) {
-
-        if (dto.getExpiryType() == null ||
-                dto.getExpiryType()
-                        == ExpiryType.LIFETIME) {
-
-            return null;
-        }
-
-        return switch (
-                dto.getExpiryType()) {
-
-            case ONE_HOUR ->
-                    LocalDateTime.now()
-                            .plusHours(1);
-
-            case ONE_DAY ->
-                    LocalDateTime.now()
-                            .plusDays(1);
-
-            case ONE_WEEK ->
-                    LocalDateTime.now()
-                            .plusWeeks(1);
-
-            case ONE_MONTH ->
-                    LocalDateTime.now()
-                            .plusMonths(1);
-
-            case CUSTOM ->
-                    dto.getCustomExpiryAt();
-            case EXPIRED_NOW ->
-                    LocalDateTime.now()
-                            .minusSeconds(1);
-
-            default -> null;
-        };
-    }
-
-    private LocalDateTime calculateExpiry(UpdateUrlRequest request) {
-
-        if (request.getExpiryType() == null ||
-                request.getExpiryType() == ExpiryType.LIFETIME) {
-
-            return null;
-        }
-
-        return switch (request.getExpiryType()) {
-
-            case ONE_HOUR ->
-                    LocalDateTime.now().plusHours(1);
-
-            case ONE_DAY ->
-                    LocalDateTime.now().plusDays(1);
-
-            case ONE_WEEK ->
-                    LocalDateTime.now().plusWeeks(1);
-
-            case ONE_MONTH ->
-                    LocalDateTime.now().plusMonths(1);
-
-            case CUSTOM ->
-                    request.getCustomExpiryAt();
-
-            case EXPIRED_NOW ->
-                    LocalDateTime.now().minusSeconds(1);
-
-            case LIFETIME ->
-                    null;
-        };
     }
 
     private UrlMapping requireOwnedLink(Long id) {
-        User currentUser = authenticationService.getCurrentUser();
-        return repository.findByIdAndUser(id, currentUser)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Link not found"));
+        return links.findByIdAndUserIdAndShortCodeIsNotNull(id, currentUserId())
+                .orElseThrow(UrlMappingService::linkNotFound);
+    }
+
+    private UrlMapping requireOwnedLinkForUpdate(Long id) {
+        return links.findOwnedLinkForUpdate(id, currentUserId())
+                .orElseThrow(UrlMappingService::linkNotFound);
+    }
+
+    private long currentUserId() {
+        return authenticationService.getCurrentUser().getId();
+    }
+
+    private String shortUrl(String code) {
+        return UriComponentsBuilder.fromUriString(backendUrl).pathSegment(code).build().encode().toUriString();
+    }
+
+    private static LinkResponse toLinkResponse(UrlMapping link) {
+        return new LinkResponse(link.getId(), link.getOriginalUrl(), link.getShortCode(), link.getClickCount(),
+                link.getCreatedAt(), link.getExpiryType(), link.getExpiresAt());
+    }
+
+    private static PageRequest pageRequest(int page, int size) {
+        if (page < 0 || size < 1 || size > 100 || (long) page * size > 100_000) {
+            throw new IllegalArgumentException("Use a non-negative page, a size from 1 to 100, and an offset up to 100000.");
+        }
+        return PageRequest.of(page, size);
+    }
+
+    private static URI validateDestination(String destination) {
+        if (destination != null && destination.length() <= 2048) {
+            try {
+                URI uri = new URI(destination);
+                if (("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))
+                        && uri.getHost() != null && uri.getUserInfo() == null) {
+                    return uri;
+                }
+            } catch (URISyntaxException ignored) {
+                // Return a validation message without echoing the supplied destination.
+            }
+        }
+        throw new IllegalArgumentException("Destination must be an absolute HTTP or HTTPS URL of at most 2048 characters.");
+    }
+
+    private static String validateAlias(String alias) {
+        if (alias == null || alias.isBlank()) {
+            return null;
+        }
+        if (RESERVED_CODES.contains(alias)) {
+            throw new IllegalArgumentException("This alias is reserved.");
+        }
+        if (!alias.matches("[A-Za-z0-9_.-]{1,255}") || ".".equals(alias) || "..".equals(alias)) {
+            throw new IllegalArgumentException("Use 1 to 255 letters, digits, dots, hyphens, or underscores for an alias.");
+        }
+        return alias;
+    }
+
+    private static LocalDateTime calculateExpiry(ExpiryType type, LocalDateTime custom, LocalDateTime now) {
+        if (type == ExpiryType.CUSTOM && (custom == null || !custom.isAfter(now))) {
+            throw new IllegalArgumentException("Custom expiry must be in the future.");
+        }
+        if (type == null || type == ExpiryType.LIFETIME) {
+            return null;
+        }
+        return switch (type) {
+            case ONE_HOUR -> now.plusHours(1);
+            case ONE_DAY -> now.plusDays(1);
+            case ONE_WEEK -> now.plusWeeks(1);
+            case ONE_MONTH -> now.plusMonths(1);
+            case CUSTOM -> custom;
+            case EXPIRED_NOW -> now.minusSeconds(1);
+            case LIFETIME -> null;
+        };
+    }
+
+    private static String fitColumn(String value) {
+        if (value == null || value.length() <= 255) {
+            return value;
+        }
+        int end = Character.isHighSurrogate(value.charAt(254)) ? 254 : 255;
+        return value.substring(0, end);
+    }
+
+    private static ResponseStatusException linkNotFound() {
+        return new ResponseStatusException(HttpStatus.NOT_FOUND, "Link not found");
     }
 }

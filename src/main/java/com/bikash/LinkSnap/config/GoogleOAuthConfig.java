@@ -2,6 +2,7 @@ package com.bikash.LinkSnap.config;
 
 import com.bikash.LinkSnap.security.GoogleAuthenticationService;
 import com.bikash.LinkSnap.security.GoogleOAuthHandler;
+import com.bikash.LinkSnap.security.PublicRequestRateLimitFilter;
 import com.bikash.LinkSnap.security.RefreshCookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -30,6 +31,7 @@ import org.springframework.security.web.context.NullSecurityContextRepository;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.util.StringUtils;
+import org.springframework.web.filter.CorsFilter;
 
 import java.net.URI;
 
@@ -65,7 +67,8 @@ public class GoogleOAuthConfig {
     @Bean
     @Order(1)
     SecurityFilterChain googleOAuthFilterChain(
-            HttpSecurity http, ClientRegistrationRepository registrations, GoogleOAuthHandler handler
+            HttpSecurity http, ClientRegistrationRepository registrations, GoogleOAuthHandler handler,
+            @Value("${app.rate-limit.auth-per-minute:0}") int authLimit
     ) throws Exception {
         var paths = PathPatternRequestMatcher.withDefaults();
         var resolver = new DefaultOAuth2AuthorizationRequestResolver(registrations, "/oauth2/authorization");
@@ -78,6 +81,7 @@ public class GoogleOAuthConfig {
                 ))
                 .authorizeHttpRequests(requests -> requests.anyRequest().permitAll())
                 .cors(Customizer.withDefaults())
+                .addFilterAfter(new PublicRequestRateLimitFilter(authLimit, 0), CorsFilter.class)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .securityContext(context -> context.securityContextRepository(new NullSecurityContextRepository()))
                 .requestCache(cache -> cache.disable())

@@ -43,3 +43,17 @@ The account-management regression run also passed 42 HTTP checks and eight Postm
 
 A clean Maven build passed all 13 tests. The OIDC suite used a local mock provider and
 verified both a fresh PostgreSQL schema and an upgrade from V4 to V5.
+
+## Phase 8 backend optimization
+
+- [x] Consolidate redirect writes and make click counting atomic
+- [x] Handle alias conflicts without leaving incomplete links
+- [x] Validate destinations and expiry, fix generated URLs, and cascade click deletion
+- [x] Add bounded link and click-history pagination with DTO projections
+- [x] Add V6 owner and click-history indexes and measure query plans
+- [x] Add profile-specific configuration, health checks, and basic public rate limits
+- [x] Verify the complete Maven suite and packaged production profile
+- [ ] Verify staging migration, live Google and SMTP, and frontend pagination
+- [ ] Review, commit, and push with approval
+
+Maven verify passed 18 tests and built the production JAR. The JAR passed production-profile smoke checks on disposable PostgreSQL. A populated V5 fixture also upgraded to V6, including a legacy foreign-key name, click-count reconciliation, and cascading deletion.

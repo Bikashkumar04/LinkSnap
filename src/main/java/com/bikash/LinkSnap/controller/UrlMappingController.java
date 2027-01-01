@@ -3,6 +3,7 @@ package com.bikash.LinkSnap.controller;
 import com.bikash.LinkSnap.dto.*;
 import com.bikash.LinkSnap.services.UrlMappingService;
 import lombok.AllArgsConstructor;
+import org.springframework.data.domain.Slice;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -17,18 +18,15 @@ public class UrlMappingController {
 
     @PostMapping("/shorten")
     public ResponseEntity<UrlMappingDto> shortenUrl(@RequestBody UrlMappingDto urlMappingDto) {
-        // Implement the logic to shorten the URL using urlMappingService
         return ResponseEntity.ok(
                 urlMappingService.shortenUrl(urlMappingDto)
         );
     }
 
     @GetMapping("/my-links")
-    public ResponseEntity<List<LinkResponse>> getMyLinks() {
-
-        return ResponseEntity.ok(
-                urlMappingService.getMyLinks()
-        );
+    public ResponseEntity<List<LinkResponse>> getMyLinks(
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "50") int size) {
+        return pageResponse(urlMappingService.getMyLinks(page, size));
     }
 
     //Get Single Link
@@ -79,15 +77,10 @@ public class UrlMappingController {
     }
 
     @GetMapping("/{id}/click-history")
-    public ResponseEntity<
-            List<ClickEventResponse>>
-    getClickHistory(
-            @PathVariable Long id) {
-
-        return ResponseEntity.ok(
-                urlMappingService
-                        .getClickHistory(id)
-        );
+    public ResponseEntity<List<ClickEventResponse>> getClickHistory(
+            @PathVariable Long id, @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size) {
+        return pageResponse(urlMappingService.getClickHistory(id, page, size));
     }
 
     @GetMapping(
@@ -114,5 +107,11 @@ public class UrlMappingController {
         return ResponseEntity.ok(
                 urlMappingService.getQrInfo(id)
         );
+    }
+
+    private static <T> ResponseEntity<List<T>> pageResponse(Slice<T> slice) {
+        return ResponseEntity.ok()
+                .header("X-Has-Next-Page", Boolean.toString(slice.hasNext()))
+                .body(slice.getContent());
     }
 }

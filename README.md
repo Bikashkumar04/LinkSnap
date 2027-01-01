@@ -144,6 +144,8 @@ cd LinkSnap
 
 ## Environment Variables
 
+Use the `dev` profile for local development, the `test` profile with disposable PostgreSQL, and the `prod` profile for deployment. Select the profile with `SPRING_PROFILES_ACTIVE`. The `dev` profile can load a local `.env` file. Supply deployment credentials through the hosting platform's environment or secret store.
+
 ```env
 # Database (Neon)
 DATASOURCE_URL=
@@ -158,6 +160,9 @@ JWT_EXPIRATION_TIME=86400000
 MAIL_USERNAME=
 MAIL_PASSWORD=
 MAIL_FROM=
+# Optional SMTP overrides, defaults shown
+SMTP_HOST=smtp-relay.brevo.com
+SMTP_PORT=587
 
 # URLs
 FRONTEND_URL=http://localhost:5173
@@ -197,7 +202,7 @@ Benefits:
 
 ```bash
 docker build -t linksnap .
-docker run --env-file .env -p 8080:8080 linksnap
+docker run --env-file .env -e SPRING_PROFILES_ACTIVE=dev -p 8080:8080 linksnap
 ```
 
 ---
@@ -269,6 +274,30 @@ Spring Security verifies the OAuth state and OpenID Connect nonce, and the autho
 - GET /url-mapping/{id}
 - PUT /url-mapping/{id}
 - DELETE /url-mapping/{id}
+
+`GET /url-mapping/my-links` and `GET /url-mapping/{id}/click-history` return JSON arrays with up to 50 items by default. Send zero-based `page` and `size` parameters for more results and read the `X-Has-Next-Page` response header. Size is limited to 100 and offset to 100,000. Links are newest ID first, and click events are newest timestamp first with ID as a tie-breaker. Existing clients that used a single request for the complete list must add pagination.
+
+Destinations must be absolute HTTP or HTTPS URLs. Duplicate aliases return HTTP 409, unknown links return 404, and expired links return 410. Expired links and their analytics remain visible to owners. Deleting a link deletes its click history. V6 repairs known counter undercounts from stored click events and leaves old incomplete link rows in the database, where they are excluded from user-facing queries.
+
+## Production operations
+
+- The `prod` profile uses Secure cookies, structured console logs, graceful shutdown, and disabled SQL statement logging. Put the backend behind HTTPS. Verify the frontend origin, Google callback URLs, and SMTP delivery in the deployment environment.
+- Hikari defaults to a maximum of 10 connections, 2 idle connections, and a 5-second acquisition timeout. Override these with `DB_POOL_MAX_SIZE`, `DB_POOL_MIN_IDLE`, and `DB_POOL_CONNECTION_TIMEOUT_MS` based on the database connection budget for all replicas.
+- Public Actuator health endpoints are `/actuator/health`, `/actuator/health/liveness`, and `/actuator/health/readiness`. Readiness checks PostgreSQL. The responses omit component details and other Actuator endpoints are disabled.
+- Production defaults to 60 public auth requests and 600 public redirects per minute per immediate peer address, per instance. Use `AUTH_RATE_LIMIT_PER_MINUTE` and `REDIRECT_RATE_LIMIT_PER_MINUTE` to tune them. The backend ignores client-supplied forwarding headers by default. With a reverse proxy, clients can share one backend bucket. Set limits with this topology in mind and apply per-client limits at the trusted edge if needed.
+- Flyway applies V6 during startup. It adds two indexes, reconciles counters, and changes the click foreign key to cascade. Test the migration on a staging copy and plan a migration window for larger tables. For an existing schema without Flyway history, use the explicit one-time baseline procedure above.
+
+### Query-plan measurements
+
+On disposable PostgreSQL 18.1 with 100,000 links and 201,000 click events, `EXPLAIN (ANALYZE, BUFFERS)` reported the following for one run. The buffer figures are the execution plan's shared-buffer accesses. Timing varies with cache state and workload.
+
+| Query | V5 | V6 |
+| --- | ---: | ---: |
+| First 51 links for one owner | 20.531 ms, 823 buffers | 0.785 ms, 57 buffers |
+| First 51 click events for one link | 159.772 ms, 1,325 buffers | 0.375 ms, 5 buffers |
+| Exact short-code lookup | 4 buffers | 4 buffers |
+
+The first query changed from scanning the primary-key index and filtering out unrelated rows to scanning the owner index. The second changed from a parallel table scan and sort to an ordered index lookup. Short-code lookups keep using the existing unique index. Redirect writes combine the increment and event insert into one database statement.
 
 ## Analytics
 

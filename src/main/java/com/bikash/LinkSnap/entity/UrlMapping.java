@@ -8,7 +8,6 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.time.LocalDateTime;
-import java.util.List;
 
 @Entity
 @Table(name = "url_mappings")
@@ -28,6 +27,7 @@ public class UrlMapping {
     @Column(unique = true)
     private String shortCode;
 
+    @Column(nullable = false, updatable = false)
     private Long clickCount = 0L;
 
 
@@ -43,9 +43,6 @@ public class UrlMapping {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id")
     private User user;
-
-    @OneToMany(mappedBy = "urlMapping")
-    private List<ClickEvent> clickEvents;
 
     @PrePersist
     public void prePersist() {

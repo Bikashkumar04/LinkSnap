@@ -1,0 +1,25 @@
+spring:
+  datasource:
+    hikari:
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:10}
+      minimum-idle: ${DB_POOL_MIN_IDLE:2}
+      connection-timeout: ${DB_POOL_CONNECTION_TIMEOUT_MS:5000}
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+server:
+  shutdown: graceful
+
+app:
+  cookie:
+    secure: true
+  rate-limit:
+    auth-per-minute: ${AUTH_RATE_LIMIT_PER_MINUTE:60}
+    redirect-per-minute: ${REDIRECT_RATE_LIMIT_PER_MINUTE:600}
+
+logging:
+  structured:
+    format:
+      console: ecs
+  level:
+    org.hibernate.orm.jdbc.error: "OFF"
