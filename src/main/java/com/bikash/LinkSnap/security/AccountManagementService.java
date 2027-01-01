@@ -48,7 +48,7 @@ public class AccountManagementService {
     public String forgotPassword(ForgotPasswordRequest request) {
         String email = request.email().trim().toLowerCase(Locale.ROOT);
         User user = userRepository.findByEmailForUpdate(email).orElse(null);
-        if (user == null || !user.isEnabled()) {
+        if (user == null || !user.isEnabled() || user.getPassword() == null) {
             return GENERIC_RESET_RESPONSE;
         }
 
@@ -84,6 +84,7 @@ public class AccountManagementService {
         User user = passwordResetTokenRepository.findUserIdByTokenHash(tokenHash)
                 .flatMap(userRepository::findByIdForUpdate)
                 .filter(User::isEnabled)
+                .filter(account -> account.getPassword() != null)
                 .orElseThrow(AccountManagementService::invalidResetToken);
 
         // The token may have been used or replaced while this request waited for the account lock.
@@ -101,6 +102,9 @@ public class AccountManagementService {
         validatePasswordLength(request.currentPassword());
         validatePasswordLength(request.newPassword());
         User user = lockCurrentAccount();
+        if (user.getPassword() == null) {
+            throw new IllegalArgumentException("This account signs in with Google.");
+        }
         if (!passwordEncoder.matches(request.currentPassword(), user.getPassword())) {
             throw new IllegalArgumentException("Current password is incorrect.");
         }

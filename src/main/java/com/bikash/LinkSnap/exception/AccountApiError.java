@@ -13,7 +13,8 @@ public record AccountApiError(boolean success, String message) {
             "/auth/forgot-password",
             "/auth/reset-password",
             "/auth/change-password",
-            "/auth/logout-all"
+            "/auth/logout-all",
+            "/auth/google/link"
     );
 
     public AccountApiError(String message) {

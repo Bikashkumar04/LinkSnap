@@ -135,6 +135,9 @@ public class AuthenticationService {
         String email = normalizeEmail(request.getEmail());
 
         var lockedUser = userRepository.findByEmailForUpdate(email);
+        if (lockedUser.isPresent() && lockedUser.get().getPassword() == null) {
+            throw new BadCredentialsException("Invalid email or password");
+        }
         authenticationManager.authenticate(new UsernamePasswordAuthenticationToken(
                 email, request.getPassword()
         ));
@@ -215,7 +218,7 @@ public class AuthenticationService {
     }
 
     // Normalize email before registration and login
-    private String normalizeEmail(String email) {
+    static String normalizeEmail(String email) {
 
         return email.trim().toLowerCase(Locale.ROOT);
     }

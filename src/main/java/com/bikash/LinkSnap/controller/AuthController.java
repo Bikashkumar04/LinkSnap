@@ -10,9 +10,12 @@ import com.bikash.LinkSnap.dto.ResendVerificationRequest;
 import com.bikash.LinkSnap.dto.ResetPasswordRequest;
 import com.bikash.LinkSnap.security.AccountManagementService;
 import com.bikash.LinkSnap.security.AuthenticationService;
+import com.bikash.LinkSnap.security.GoogleOAuthHandler;
+import com.bikash.LinkSnap.security.RefreshCookie;
 
 import org.springframework.security.web.csrf.CsrfToken;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 
@@ -20,14 +23,16 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
-import java.time.Duration;
 
 @Slf4j
 @RestController
@@ -37,18 +42,11 @@ public class AuthController {
 
     private final AuthenticationService authenticationService;
     private final AccountManagementService accountManagementService;
+    private final RefreshCookie refreshCookie;
+    private final ObjectProvider<GoogleOAuthHandler> googleOAuth;
 
     @Value("${frontend.url}")
     private String frontendUrl;
-
-    @Value("${app.cookie.secure:false}")
-    private boolean secureCookie;
-
-    private static final String REFRESH_COOKIE_NAME =
-            "refresh_token";
-
-    private static final Duration REFRESH_TOKEN_LIFETIME =
-            Duration.ofDays(7);
 
     // Register a new user
     @PostMapping("/register")
@@ -92,9 +90,19 @@ public class AuthController {
         return accountSuccessWithClearedCookie("Signed out from all devices.");
     }
 
+    @PostMapping("/google/link")
+    public ResponseEntity<MessageResponse> linkGoogle(HttpServletRequest request, Authentication authentication) {
+        GoogleOAuthHandler handler = googleOAuth.getIfAvailable();
+        if (handler == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        }
+        handler.link(request, authentication);
+        return ResponseEntity.ok(MessageResponse.success("Google account linked."));
+    }
+
     private ResponseEntity<MessageResponse> accountSuccessWithClearedCookie(String message) {
         return ResponseEntity.ok()
-                .header(HttpHeaders.SET_COOKIE, clearRefreshCookie().toString())
+                .header(HttpHeaders.SET_COOKIE, refreshCookie.clear().toString())
                 .body(MessageResponse.success(message));
     }
 
@@ -115,7 +123,7 @@ public class AuthController {
                 authenticationService.login(request);
 
         ResponseCookie cookie =
-                createRefreshCookie(result.refreshToken());
+                refreshCookie.issue(result.refreshToken());
 
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, cookie.toString())
@@ -126,7 +134,7 @@ public class AuthController {
     @PostMapping("/refresh")
     public ResponseEntity<AuthResponse> refresh(
             @CookieValue(
-                    name = REFRESH_COOKIE_NAME,
+                    name = RefreshCookie.NAME,
                     required = false
             ) String refreshToken) {
 
@@ -134,7 +142,7 @@ public class AuthController {
                 authenticationService.refresh(refreshToken);
 
         ResponseCookie cookie =
-                createRefreshCookie(result.refreshToken());
+                refreshCookie.issue(result.refreshToken());
 
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, cookie.toString())
@@ -145,13 +153,13 @@ public class AuthController {
     @PostMapping("/logout")
     public ResponseEntity<Void> logout(
             @CookieValue(
-                    name = REFRESH_COOKIE_NAME,
+                    name = RefreshCookie.NAME,
                     required = false
             ) String refreshToken) {
 
         authenticationService.logout(refreshToken);
 
-        ResponseCookie cookie = clearRefreshCookie();
+        ResponseCookie cookie = refreshCookie.clear();
 
         return ResponseEntity.noContent()
                 .header(HttpHeaders.SET_COOKIE, cookie.toString())
@@ -183,32 +191,6 @@ public class AuthController {
         response.sendRedirect(
                 frontendUrl + "/email-verified"
         );
-    }
-
-    // Create HttpOnly refresh token cookie
-    private ResponseCookie createRefreshCookie(String token) {
-
-        return ResponseCookie
-                .from(REFRESH_COOKIE_NAME, token)
-                .httpOnly(true)
-                .secure(secureCookie)
-                .sameSite("Strict")
-                .path("/auth")
-                .maxAge(REFRESH_TOKEN_LIFETIME)
-                .build();
-    }
-
-    // Remove refresh token cookie
-    private ResponseCookie clearRefreshCookie() {
-
-        return ResponseCookie
-                .from(REFRESH_COOKIE_NAME, "")
-                .httpOnly(true)
-                .secure(secureCookie)
-                .sameSite("Strict")
-                .path("/auth")
-                .maxAge(0)
-                .build();
     }
 
     @GetMapping("/csrf")

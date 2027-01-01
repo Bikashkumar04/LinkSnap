@@ -28,3 +28,18 @@ See the README for the first startup of a database created before Flyway.
 
 Maven passed six HTTP security integration tests and the application context test on disposable PostgreSQL.
 The account-management regression run also passed 42 HTTP checks and eight Postman assertions.
+
+## Google OpenID Connect
+
+- [x] Optional Google OAuth2 client and configuration
+- [x] OAuth account entity and Flyway migration
+- [x] Google authentication service
+- [x] OAuth success and failure handlers
+- [x] Explicit linking for existing password accounts
+- [x] LinkSnap JWT and refresh session integration
+- [x] Verify the automated integration tests on disposable PostgreSQL
+- [ ] Verify Google sign-in manually with configured credentials
+- [ ] Review, commit, and push with approval
+
+A clean Maven build passed all 13 tests. The OIDC suite used a local mock provider and
+verified both a fresh PostgreSQL schema and an upgrade from V4 to V5.

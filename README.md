@@ -244,6 +244,24 @@ $env:APP_AUTH_CLEANUP_CRON = '-'
 
 The suite starts the HTTP server on an available port and invokes cleanup directly. Use separate test credentials and dispose of the database when finished. The backend uses synchronous mail delivery, so public email-request latency can differ. Refresh-token reuse revokes the affected refresh family; access tokens already issued to that family expire on their normal schedule unless all account sessions are explicitly revoked.
 
+### Google sign-in
+
+Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` to enable Google Sign-In. Keep both in your environment or deployment secret store. Set `BACKEND_URL` to the public backend origin and register its exact callback URL in your Google OAuth web application. For local testing, register `http://localhost:8080/login/oauth2/code/google`. The backend requests only `openid`, `email`, and `profile`.
+
+| Setting | Purpose |
+| --- | --- |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Enable the Google authorization and callback routes when both are set |
+| `GOOGLE_FRONTEND_CALLBACK_URL` | Fixed frontend redirect, defaulting to `FRONTEND_URL/auth/google/callback` |
+| `COOKIE_SECURE` | Set to `true` on HTTPS deployments |
+
+To test in a browser, open `GET /oauth2/authorization/google` on the backend and complete Google's sign-in. The callback sets the LinkSnap `refresh_token` cookie and redirects to the configured frontend with `status=signed-in`. The redirect contains no credentials. The frontend can call `GET /auth/csrf`, then `POST /auth/refresh` with the cookies and CSRF header to obtain a LinkSnap access token. The frontend callback page may not be deployed yet. You can inspect the redirect and cookie in your browser's network panel.
+
+If the verified Google email belongs to an existing enabled password account, the callback redirects with `status=link-required`. Sign in to that LinkSnap account and explicitly send `POST /auth/google/link` with its bearer access token, the CSRF header, and the temporary session cookie from the same browser. The Google proof expires after five minutes and can be submitted once. After a successful link, repeat Google sign-in to verify it. A failed Google callback redirects with `status=failed`.
+
+Google identities are stored in `oauth_accounts` and keyed by Google's stable subject identifier. Flyway V5 preserves existing password hashes and allows Google-only users to have no local password. Google-only users sign in through Google. Password recovery returns the generic response for these accounts, and password changes require an existing local password. An existing password still works after linking Google.
+
+Spring Security verifies the OAuth state and OpenID Connect nonce, and the authorization code exchange uses PKCE. The short-lived browser session holds authorization state and pending link proof. LinkSnap APIs continue to use JWTs and LinkSnap refresh tokens. Automated tests use a loopback OIDC provider and disposable PostgreSQL. A deployment with multiple backend instances needs routing affinity for the short-lived OAuth session.
+
 ## URL Management
 
 - POST /url-mapping/shorten

@@ -9,7 +9,8 @@ final class AccountPrincipal extends org.springframework.security.core.userdetai
     private final long sessionVersion;
 
     AccountPrincipal(AccountCredentials account) {
-        super(account.email(), account.password(), account.enabled(), true, true, true, List.of());
+        super(account.email(), account.password() == null ? "" : account.password(),
+                account.enabled(), true, true, true, List.of());
         sessionVersion = account.sessionVersion();
     }
 
