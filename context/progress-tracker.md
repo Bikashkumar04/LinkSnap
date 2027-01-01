@@ -68,3 +68,14 @@ Maven verify passed 18 tests and built the production JAR. The JAR passed produc
 - [ ] Review, commit, and push with approval
 
 Maven verify passed all 18 tests. The Java 21 backend image measured 540 MB locally and ran as UID 10001. Both Compose services became healthy, and Flyway applied V1 through V6. Login, refresh rotation, URL creation, and redirects passed. The database retained the user, link, and click count after both containers were recreated. Standalone production readiness on port 10000, Secure cookies, and graceful shutdown passed on the isolated test stack.
+
+## Phase 10 Render deployment preparation
+
+- [x] Add a free Docker web-service Blueprint with externally supplied PostgreSQL
+- [x] Add Brevo HTTP email delivery while retaining local SMTP
+- [x] Document environment settings, database choice, and the Render deployment steps
+- [x] Verify Maven, the Docker image and Compose stack, and the Blueprint
+- [ ] Review, commit, and push with approval
+- [ ] Deploy on Render and verify the live Google, email, and browser flows
+
+All 20 Maven tests passed, including mocked Brevo success and rejection. The official Render schema accepted the Blueprint. Local Compose reached health UP with Flyway V1–V6, and the production profile with Brevo enabled reached UP under a 512 MiB local container limit (302.1 MiB sampled).

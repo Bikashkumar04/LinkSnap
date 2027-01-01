@@ -228,6 +228,27 @@ Set `FRONTEND_URL` to the exact frontend origin for CORS and `BACKEND_URL` to th
 
 Use frontend and backend custom domains on the same site, such as `app.example.com` and `api.example.com`, to preserve the existing SameSite Strict refresh and CSRF cookies. The default Vercel and Render domains are cross-site, so verify the browser login and refresh flow with the intended domains before deployment.
 
+### Deploy with the Render Blueprint
+
+[`render.yaml`](render.yaml) declares one free Docker web service on `main`, with automatic deploys on commits and `/actuator/health` as its health check. Render supplies `PORT`. The production profile binds to all interfaces, keeps Secure cookies enabled, and runs Flyway during startup. The Blueprint caps the JVM heap at 45% of available memory, limits Tomcat to 40 worker threads, and sets the database pool maximum to four. The Render instance's actual memory use still needs verification after deployment. [Render Blueprint reference](https://render.com/docs/blueprint-spec) · [Render port binding](https://render.com/docs/web-services#port-binding)
+
+1. Choose an existing PostgreSQL database that LinkSnap is authorized to migrate. Use a persistent external provider such as Neon for a long-lived portfolio, or use an existing Render Postgres instance. A free Render Postgres instance expires after 30 days. The Blueprint creates only the backend service. [Render free-tier limits](https://render.com/docs/free)
+2. Once these changes are approved and pushed, open **New → Blueprint** in the Render dashboard and select `Bikashkumar04/LinkSnap` on `main`. Review the proposed resource list and confirm it contains just the free Web Service.
+3. Fill in the prompted settings below. Use `jdbc:postgresql://HOST:5432/DATABASE` for `DATASOURCE_URL`, without embedding the password. For external PostgreSQL, choose the provider's TLS settings, such as `?sslmode=require`. For Render Postgres in the same region, use the provider's internal hostname when reachable. Confirm that the selected database is the intended target before starting the app because Flyway applies migrations at startup. [Render PostgreSQL connection settings](https://render.com/docs/postgresql-creating-connecting)
+4. Optionally add `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the service's Environment settings. Set `GOOGLE_FRONTEND_CALLBACK_URL` only if the frontend uses a different path from its default. Register the backend's exact HTTPS callback `/login/oauth2/code/google` in Google Cloud.
+5. After deploy, run `curl --fail https://YOUR_BACKEND_HOST/actuator/health` and check for `"status":"UP"`. In the Render logs, confirm Flyway completed and the app bound to the supplied port. From the frontend's configured origin, verify registration and Brevo delivery, password reset, login and refresh, Google login and linking if enabled, and a generated short link.
+
+| Blueprint setting | Value |
+| --- | --- |
+| `DATASOURCE_URL`, `DATASOURCE_USERNAME`, `DATASOURCE_PASSWORD` | JDBC URL and separate credentials for the chosen PostgreSQL database |
+| `JWT_SECRET_KEY` | Base64-encoded random key of at least 32 bytes |
+| `BREVO_API_KEY` | Brevo transactional HTTP API key |
+| `MAIL_FROM` | An authorized sender email in Brevo |
+| `FRONTEND_URL` | Exact HTTPS frontend origin for CORS and the default OAuth completion URL |
+| `BACKEND_URL` | Public HTTPS API origin for verification emails, Google callbacks, and short links |
+
+Free web services can cold-start after 15 minutes of inactivity and block standard outbound SMTP ports. The Blueprint selects the Brevo HTTP API over HTTPS. Local Docker keeps SMTP by default, and an SMTP-capable deployment can select `MAIL_TRANSPORT=smtp` with `MAIL_USERNAME`, `MAIL_PASSWORD`, and `MAIL_FROM`. Keep real values in the hosting platform's environment and your ignored local files. [Render free-tier limits](https://render.com/docs/free) · [Brevo transactional email setup](https://developers.brevo.com/docs/send-a-transactional-email)
+
 ---
 
 # 📡 REST APIs

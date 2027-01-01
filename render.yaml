@@ -1,0 +1,42 @@
+services:
+  - type: web
+    name: linksnap-backend
+    runtime: docker
+    plan: free
+    branch: main
+    autoDeployTrigger: commit
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: prod
+      - key: MAIL_TRANSPORT
+        value: brevo
+      - key: JWT_EXPIRATION_TIME
+        value: "900000"
+      - key: REFRESH_TOKEN_LIFETIME
+        value: P7D
+      - key: JAVA_TOOL_OPTIONS
+        value: -XX:MaxRAMPercentage=45.0 -XX:ActiveProcessorCount=2 -Xss512k
+      - key: SERVER_TOMCAT_THREADS_MAX
+        value: "40"
+      - key: DB_POOL_MAX_SIZE
+        value: "4"
+      - key: DB_POOL_MIN_IDLE
+        value: "1"
+      - key: DATASOURCE_URL
+        sync: false
+      - key: DATASOURCE_USERNAME
+        sync: false
+      - key: DATASOURCE_PASSWORD
+        sync: false
+      - key: JWT_SECRET_KEY
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: BACKEND_URL
+        sync: false
