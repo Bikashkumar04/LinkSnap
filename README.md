@@ -200,10 +200,33 @@ Benefits:
 
 # 🐳 Docker
 
+### Local backend and PostgreSQL
+
+Copy [`.env.example`](.env.example) to `.env` and set a PostgreSQL password and a Base64-encoded JWT signing key. Generate the key with `openssl rand -base64 32`. Fill in Brevo SMTP credentials to send email. Google sign-in is optional and requires both Google credentials and a registered callback.
+
 ```bash
-docker build -t linksnap .
-docker run --env-file .env -e SPRING_PROFILES_ACTIVE=dev -p 8080:8080 linksnap
+docker compose config --quiet
+docker compose up -d --build --wait
+docker compose ps
+curl --fail http://localhost:8080/actuator/health
+docker compose logs -f backend
 ```
+
+In PowerShell, use `Copy-Item .env.example .env` if `.env` does not already exist, and use `curl.exe` to run the health check. Compose exposes the backend on loopback and keeps PostgreSQL on an internal network. Flyway applies migrations on startup. The React dev server runs separately on `http://localhost:5173`.
+
+Use `HOST_PORT` to change the published local port and set `BACKEND_URL` to match. `PORT` controls the HTTP port inside the container. `REFRESH_TOKEN_LIFETIME` accepts an ISO-8601 duration, with `P7D` as the default. It controls the session expiry and refresh cookie lifetime. Rotation retains the original session expiry.
+
+Run `docker compose down` to stop the stack and keep database data in the Compose project's `postgres_data` volume. To create a separate stack and database, supply a different project name with `-p`, choose an unused `HOST_PORT`, and use a separate environment file with `--env-file`.
+
+### Standalone image on Render
+
+Use the root Dockerfile for the backend web service. Set `SPRING_PROFILES_ACTIVE=prod`, provide the managed database's JDBC URL in `DATASOURCE_URL`, and set `DATASOURCE_USERNAME` and `DATASOURCE_PASSWORD` separately. Connect to the provider's internal hostname when available. The app listens on Render's `PORT` and supports `/actuator/health/readiness` as the health-check path. [Render web services](https://render.com/docs/web-services) · [Render PostgreSQL connection settings](https://render.com/docs/postgresql-creating-connecting)
+
+Set `JWT_SECRET_KEY` and `JWT_EXPIRATION_TIME` in the Render environment. The latter is in milliseconds. The Compose file supplies a local default of 900,000 ms.
+
+Set `FRONTEND_URL` to the exact frontend origin for CORS and `BACKEND_URL` to the public HTTPS API origin. Register `${BACKEND_URL}/login/oauth2/code/google` with Google. The production profile always sets Secure cookies and uses the configured public URL for callbacks and link generation. Forwarded headers are ignored by default. Only enable `FORWARD_HEADERS_STRATEGY` when a trusted proxy strips client-supplied forwarding headers.
+
+Use frontend and backend custom domains on the same site, such as `app.example.com` and `api.example.com`, to preserve the existing SameSite Strict refresh and CSRF cookies. The default Vercel and Render domains are cross-site, so verify the browser login and refresh flow with the intended domains before deployment.
 
 ---
 

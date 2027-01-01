@@ -8,7 +8,8 @@ spring:
     timeout-per-shutdown-phase: 20s
 
 server:
-  shutdown: graceful
+  address: 0.0.0.0
+  forward-headers-strategy: ${FORWARD_HEADERS_STRATEGY:none}
 
 app:
   cookie:

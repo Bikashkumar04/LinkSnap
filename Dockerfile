@@ -1,31 +1,27 @@
-# -------- BUILD STAGE --------
-FROM eclipse-temurin:21-jdk AS build
+# syntax=docker/dockerfile:1
+FROM eclipse-temurin:21-jdk-noble AS build
+WORKDIR /workspace
 
+COPY .mvn/ .mvn/
+COPY mvnw pom.xml ./
+RUN sed -i 's/\r$//' mvnw && chmod +x mvnw \
+    && ./mvnw -B -ntp dependency:go-offline
+
+COPY src/ src/
+RUN ./mvnw -B -ntp package -DskipTests \
+    && cp target/LinkSnap-*.jar /workspace/app.jar
+
+FROM eclipse-temurin:21-jre-noble
 WORKDIR /app
 
-COPY .mvn .mvn
-COPY mvnw .
-COPY pom.xml .
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 10001 linksnap \
+    && useradd --system --uid 10001 --gid linksnap --no-create-home linksnap
 
-RUN chmod +x mvnw
-
-# Download dependencies (better approach)
-RUN ./mvnw clean package -DskipTests || true
-
-# Copy source after dependencies
-COPY src ./src
-
-# Final build
-RUN ./mvnw clean package -DskipTests
-
-# -------- RUN STAGE --------
-FROM eclipse-temurin:21-jre
-
-WORKDIR /app
-
-# Copy already built jar (IMPORTANT)
-COPY target/LinkSnap-0.0.1-SNAPSHOT.jar app.jar
-
+COPY --from=build /workspace/app.jar /app/app.jar
+USER 10001:10001
 EXPOSE 8080
-
-ENTRYPOINT ["java", "-jar", "app.jar"]
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["java", "-jar", "/app/app.jar"]

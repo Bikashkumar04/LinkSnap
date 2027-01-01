@@ -12,13 +12,19 @@ public class RefreshCookie {
     public static final String NAME = "refresh_token";
 
     private final boolean secure;
+    private final Duration lifetime;
 
-    public RefreshCookie(@Value("${app.cookie.secure:false}") boolean secure) {
+    public RefreshCookie(@Value("${app.cookie.secure:false}") boolean secure,
+                         @Value("${app.auth.refresh-token-lifetime:P7D}") Duration lifetime) {
+        if (lifetime.toSeconds() < 1) {
+            throw new IllegalArgumentException("Refresh token lifetime must be at least one second.");
+        }
         this.secure = secure;
+        this.lifetime = lifetime;
     }
 
     public ResponseCookie issue(String token) {
-        return build(token, Duration.ofDays(7));
+        return build(token, lifetime);
     }
 
     public ResponseCookie clear() {

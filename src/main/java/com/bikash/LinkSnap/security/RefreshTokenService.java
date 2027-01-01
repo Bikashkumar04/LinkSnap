@@ -5,7 +5,7 @@ import com.bikash.LinkSnap.entity.User;
 import com.bikash.LinkSnap.repository.RefreshTokenRepository;
 import com.bikash.LinkSnap.repository.UserRepository;
 
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.stereotype.Service;
@@ -22,7 +22,6 @@ import java.util.HexFormat;
 import java.util.UUID;
 
 @Service
-@RequiredArgsConstructor
 public class RefreshTokenService {
 
     private final RefreshTokenRepository refreshTokenRepository;
@@ -30,8 +29,14 @@ public class RefreshTokenService {
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
-    private static final Duration TOKEN_LIFETIME =
-            Duration.ofDays(7);
+    private final Duration tokenLifetime;
+
+    public RefreshTokenService(RefreshTokenRepository refreshTokenRepository, UserRepository userRepository,
+                               @Value("${app.auth.refresh-token-lifetime:P7D}") Duration tokenLifetime) {
+        this.refreshTokenRepository = refreshTokenRepository;
+        this.userRepository = userRepository;
+        this.tokenLifetime = tokenLifetime;
+    }
 
     // Generate refresh token during login
     @Transactional
@@ -40,7 +45,7 @@ public class RefreshTokenService {
         return issueToken(
                 user,
                 UUID.randomUUID().toString(),
-                Instant.now().plus(TOKEN_LIFETIME)
+                Instant.now().plus(tokenLifetime)
         );
     }
 

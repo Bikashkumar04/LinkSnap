@@ -42,6 +42,8 @@ spring:
           writetimeout: 5000
 
 app:
+  auth:
+    refresh-token-lifetime: ${REFRESH_TOKEN_LIFETIME:P7D}
   cookie:
     secure: ${COOKIE_SECURE:false}
 
@@ -51,6 +53,8 @@ app:
     frontend-callback-url: ${GOOGLE_FRONTEND_CALLBACK_URL:${frontend.url}/auth/google/callback}
 
 server:
+  port: ${PORT:8080}
+  shutdown: graceful
   error:
     include-message: never
     include-stacktrace: never

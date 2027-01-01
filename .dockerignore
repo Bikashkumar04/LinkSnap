@@ -1,7 +1,15 @@
-.git/
-.idea/
-.vscode/
-.mvn/wrapper/maven-wrapper.jar
-README.md
-.env
-.env.prod
+# Only Maven build inputs are available to the image build.
+**
+!pom.xml
+!mvnw
+!.mvn/
+!.mvn/wrapper/
+!.mvn/wrapper/maven-wrapper.properties
+!src/
+!src/**
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.jks

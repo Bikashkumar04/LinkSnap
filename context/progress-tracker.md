@@ -57,3 +57,14 @@ verified both a fresh PostgreSQL schema and an upgrade from V4 to V5.
 - [ ] Review, commit, and push with approval
 
 Maven verify passed 18 tests and built the production JAR. The JAR passed production-profile smoke checks on disposable PostgreSQL. A populated V5 fixture also upgraded to V6, including a legacy foreign-key name, click-count reconciliation, and cascading deletion.
+
+## Phase 9 Docker and Docker Compose
+
+- [x] Build the Java 21 runtime image from Maven sources and run as a non-root user
+- [x] Define backend and PostgreSQL services with health checks and persistent storage
+- [x] Document runtime secrets, local Docker setup, and standalone Render configuration
+- [x] Verify the full Maven suite on disposable PostgreSQL
+- [x] Verify the isolated Docker stack and standalone production container
+- [ ] Review, commit, and push with approval
+
+Maven verify passed all 18 tests. The Java 21 backend image measured 540 MB locally and ran as UID 10001. Both Compose services became healthy, and Flyway applied V1 through V6. Login, refresh rotation, URL creation, and redirects passed. The database retained the user, link, and click count after both containers were recreated. Standalone production readiness on port 10000, Secure cookies, and graceful shutdown passed on the isolated test stack.
