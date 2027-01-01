@@ -10,7 +10,9 @@ import com.bikash.LinkSnap.util.Base62Encoder;
 import lombok.RequiredArgsConstructor;
 import org.modelmapper.ModelMapper;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
 import java.util.Comparator;
@@ -140,19 +142,7 @@ public class UrlMappingService {
     //Get Single Link
     public LinkResponse getLink(Long id) {
 
-        User currentUser =
-                authenticationService.getCurrentUser();
-
-        UrlMapping urlMapping =
-                repository
-                        .findByIdAndUser(
-                                id,
-                                currentUser
-                        )
-                        .orElseThrow(() ->
-                                new RuntimeException(
-                                        "Link not found"
-                                ));
+        UrlMapping urlMapping = requireOwnedLink(id);
 
         return modelMapper.map(
                 urlMapping,
@@ -165,16 +155,7 @@ public class UrlMappingService {
 
     public void deleteLink(Long id) {
 
-        User currentUser =
-                authenticationService.getCurrentUser();
-
-        UrlMapping urlMapping =
-                repository.findByIdAndUser(
-                        id,
-                        currentUser
-                ).orElseThrow(() ->
-                        new RuntimeException(
-                                "Link not found"));
+        UrlMapping urlMapping = requireOwnedLink(id);
 
         repository.delete(urlMapping);
     }
@@ -185,15 +166,7 @@ public class UrlMappingService {
             Long id,
             UpdateUrlRequest request) {
 
-        User currentUser =
-                authenticationService.getCurrentUser();
-
-        UrlMapping urlMapping =
-                repository.findByIdAndUser(
-                        id,
-                        currentUser
-                ).orElseThrow(() ->
-                        new RuntimeException("Link not found"));
+        UrlMapping urlMapping = requireOwnedLink(id);
 
         // Update original URL
         if (request.getOriginalUrl() != null &&
@@ -228,17 +201,7 @@ public class UrlMappingService {
     public UrlAnalyticsResponse getAnalytics(
             Long id) {
 
-        User currentUser =
-                authenticationService.getCurrentUser();
-
-        UrlMapping urlMapping =
-                repository.findByIdAndUser(
-                                id,
-                                currentUser
-                        )
-                        .orElseThrow(() ->
-                                new RuntimeException(
-                                        "URL not found"));
+        UrlMapping urlMapping = requireOwnedLink(id);
 
         return UrlAnalyticsResponse
                 .builder()
@@ -350,15 +313,7 @@ public class UrlMappingService {
     public List<ClickEventResponse>
     getClickHistory(Long id) {
 
-        User currentUser =
-                authenticationService.getCurrentUser();
-
-        UrlMapping urlMapping =
-                repository.findByIdAndUser(
-                                id,
-                                currentUser
-                        )
-                        .orElseThrow();
+        UrlMapping urlMapping = requireOwnedLink(id);
 
         return clickEventRepository
                 .findByUrlMapping(urlMapping)
@@ -388,18 +343,7 @@ public class UrlMappingService {
 
     public byte[] generateQrCode(Long id) {
 
-        User currentUser =
-                authenticationService.getCurrentUser();
-
-        UrlMapping urlMapping =
-                repository.findByIdAndUser(
-                                id,
-                                currentUser
-                        )
-                        .orElseThrow(() ->
-                                new RuntimeException(
-                                        "URL not found"
-                                ));
+        UrlMapping urlMapping = requireOwnedLink(id);
 
         String shortUrl =
                 backendUrl
@@ -413,17 +357,7 @@ public class UrlMappingService {
 
     public QrCodeResponse getQrInfo(Long id) {
 
-        User currentUser =
-                authenticationService.getCurrentUser();
-
-        UrlMapping url =
-                repository.findByIdAndUser(
-                                id,
-                                currentUser
-                        )
-                        .orElseThrow(() ->
-                                new RuntimeException(
-                                        "URL not found"));
+        UrlMapping url = requireOwnedLink(id);
 
         return QrCodeResponse.builder()
                 .originalUrl(
@@ -538,5 +472,11 @@ public class UrlMappingService {
             case LIFETIME ->
                     null;
         };
+    }
+
+    private UrlMapping requireOwnedLink(Long id) {
+        User currentUser = authenticationService.getCurrentUser();
+        return repository.findByIdAndUser(id, currentUser)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Link not found"));
     }
 }

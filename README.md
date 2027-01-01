@@ -224,7 +224,25 @@ Call `GET /auth/csrf` first. Keep its `XSRF-TOKEN` cookie and send the response'
 
 Verification links expire after 24 hours and reset links after 30 minutes. Both email request endpoints use a 60-second cooldown. The reset email points to `FRONTEND_URL/reset-password#token=...`. Copy the token from the link into Postman when testing the backend directly. After a reset, password change, or logout-all, sign in again to obtain new tokens.
 
-Flyway initializes an empty PostgreSQL database on startup. For a pre-Flyway database that already matches the V1 schema, verify the target database, then set `SPRING_FLYWAY_BASELINE_ON_MIGRATE=true` for the first migration startup. This records V1 as the baseline and applies V2 and V3. Remove the setting after that run. Hibernate validates the schema at startup.
+Flyway initializes an empty PostgreSQL database on startup. For a pre-Flyway database that already matches the V1 schema, verify the target database, then set `SPRING_FLYWAY_BASELINE_ON_MIGRATE=true` for the first migration startup. This records V1 as the baseline and applies subsequent migrations. Remove the setting after that run. Hibernate validates the schema at startup.
+
+### Security and local verification
+
+- Protected APIs return HTTP 401 for expired, malformed, or invalid access tokens and for disabled accounts. Password changes, resets, and logout-all revoke access and refresh tokens across devices.
+- Private link data, analytics, and QR routes require ownership. Missing links and links owned by another account both return HTTP 404. Public short links still redirect without authentication.
+- Set `COOKIE_SECURE=true` on HTTPS deployments. The refresh cookie is HttpOnly, uses SameSite Strict, and is scoped to `/auth`. The CSRF cookie is readable by the client and is scoped to `/`. Credentialed CORS requests are allowed only from `FRONTEND_URL`. SameSite Strict requires the browser frontend and API to be deployed on the same site for cookie-based refresh.
+- Expired refresh, reset, and verification tokens are cleaned up at minute 15 of each hour in UTC. Override the schedule with `APP_AUTH_CLEANUP_CRON` or use `-` to disable it. Rotated refresh tokens are retained through the family's fixed expiry, so reuse can still revoke active successors.
+
+Run the security integration suite against a fresh, disposable local PostgreSQL database named `linksnap_test` or `linksnap_test_*`. Set the usual datasource and application variables, then run the following in PowerShell.
+
+```powershell
+$env:LINKSNAP_SECURITY_TESTS = 'true'
+$env:COOKIE_SECURE = 'true'
+$env:APP_AUTH_CLEANUP_CRON = '-'
+.\mvnw.cmd test
+```
+
+The suite starts the HTTP server on an available port and invokes cleanup directly. Use separate test credentials and dispose of the database when finished. The backend uses synchronous mail delivery, so public email-request latency can differ. Refresh-token reuse revokes the affected refresh family; access tokens already issued to that family expire on their normal schedule unless all account sessions are explicitly revoked.
 
 ## URL Management
 
