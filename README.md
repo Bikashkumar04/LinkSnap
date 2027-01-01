@@ -175,15 +175,15 @@ BACKEND_URL=http://localhost:8080
 
 ## PostgreSQL — Neon
 
-The production database is hosted on **Neon**, providing:
+Production uses the **LinkSnap** Neon project in Singapore. In the Neon Console, open **Connect**, select the `production` branch and `neondb`, then turn off **Connection pooling**. Copy the direct hostname shown in the dialog and confirm it has no `-pooler` suffix. Flyway uses that direct connection and HikariCP handles pooling inside the app. [Neon’s Flyway guide](https://neon.com/docs/guides/flyway)
 
-- Managed PostgreSQL
-- Automatic backups
-- SSL connections
-- Serverless scaling
-- High availability
+| Render variable | Value |
+| --- | --- |
+| `DATASOURCE_URL` | `jdbc:postgresql://YOUR_DIRECT_NEON_HOST/neondb?sslmode=require` |
+| `DATASOURCE_USERNAME` | The role shown in Neon’s connection dialog |
+| `DATASOURCE_PASSWORD` | The password for that role |
 
-Simply replace the datasource URL with your Neon connection string.
+Enter credentials directly in Render. An empty Neon database receives the Flyway schema on startup. Existing local accounts and links require a separate data migration. Local development uses Compose PostgreSQL, and integration tests use disposable PostgreSQL.
 
 ## Email Verification — Brevo
 
@@ -220,7 +220,7 @@ Run `docker compose down` to stop the stack and keep database data in the Compos
 
 ### Standalone image on Render
 
-Use the root Dockerfile for the backend web service. Set `SPRING_PROFILES_ACTIVE=prod`, provide the managed database's JDBC URL in `DATASOURCE_URL`, and set `DATASOURCE_USERNAME` and `DATASOURCE_PASSWORD` separately. Connect to the provider's internal hostname when available. The app listens on Render's `PORT` and supports `/actuator/health/readiness` as the health-check path. [Render web services](https://render.com/docs/web-services) · [Render PostgreSQL connection settings](https://render.com/docs/postgresql-creating-connecting)
+Use the root Dockerfile for the backend web service. Set `SPRING_PROFILES_ACTIVE=prod` and provide the three Neon datasource variables above. The app listens on Render's `PORT` and supports `/actuator/health/readiness` as the health-check path. [Render web services](https://render.com/docs/web-services)
 
 Set `JWT_SECRET_KEY` and `JWT_EXPIRATION_TIME` in the Render environment. The latter is in milliseconds. The Compose file supplies a local default of 900,000 ms.
 
@@ -230,17 +230,17 @@ Use frontend and backend custom domains on the same site, such as `app.example.c
 
 ### Deploy with the Render Blueprint
 
-[`render.yaml`](render.yaml) declares one free Docker web service on `main`, with automatic deploys on commits and `/actuator/health` as its health check. Render supplies `PORT`. The production profile binds to all interfaces, keeps Secure cookies enabled, and runs Flyway during startup. The Blueprint caps the JVM heap at 45% of available memory, limits Tomcat to 40 worker threads, and sets the database pool maximum to four. The Render instance's actual memory use still needs verification after deployment. [Render Blueprint reference](https://render.com/docs/blueprint-spec) · [Render port binding](https://render.com/docs/web-services#port-binding)
+[`render.yaml`](render.yaml) declares one free Docker web service on `main`, with automatic deploys on commits and `/actuator/health` as its health check. Render supplies `PORT`. The production profile binds to all interfaces, keeps Secure cookies enabled, and runs Flyway during startup. The Blueprint caps the JVM heap at 45% of available memory, limits Tomcat to 40 worker threads, and sets the database pool maximum to five. The Render instance's actual memory use still needs verification after deployment. [Render Blueprint reference](https://render.com/docs/blueprint-spec) · [Render port binding](https://render.com/docs/web-services#port-binding)
 
-1. Choose an existing PostgreSQL database that LinkSnap is authorized to migrate. Use a persistent external provider such as Neon for a long-lived portfolio, or use an existing Render Postgres instance. A free Render Postgres instance expires after 30 days. The Blueprint creates only the backend service. [Render free-tier limits](https://render.com/docs/free)
+1. Confirm the direct connection details for the `production` branch in Neon. The database role needs permission to run Flyway migrations. The Blueprint creates only the backend service.
 2. Once these changes are approved and pushed, open **New → Blueprint** in the Render dashboard and select `Bikashkumar04/LinkSnap` on `main`. Review the proposed resource list and confirm it contains just the free Web Service.
-3. Fill in the prompted settings below. Use `jdbc:postgresql://HOST:5432/DATABASE` for `DATASOURCE_URL`, without embedding the password. For external PostgreSQL, choose the provider's TLS settings, such as `?sslmode=require`. For Render Postgres in the same region, use the provider's internal hostname when reachable. Confirm that the selected database is the intended target before starting the app because Flyway applies migrations at startup. [Render PostgreSQL connection settings](https://render.com/docs/postgresql-creating-connecting)
+3. Fill in the prompted settings below. Use the direct Neon JDBC URL with `sslmode=require` and supply credentials separately. Confirm the target branch before starting the app because Flyway applies migrations at startup. [Neon’s Flyway guide](https://neon.com/docs/guides/flyway)
 4. Optionally add `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the service's Environment settings. Set `GOOGLE_FRONTEND_CALLBACK_URL` only if the frontend uses a different path from its default. Register the backend's exact HTTPS callback `/login/oauth2/code/google` in Google Cloud.
 5. After deploy, run `curl --fail https://YOUR_BACKEND_HOST/actuator/health` and check for `"status":"UP"`. In the Render logs, confirm Flyway completed and the app bound to the supplied port. From the frontend's configured origin, verify registration and Brevo delivery, password reset, login and refresh, Google login and linking if enabled, and a generated short link.
 
 | Blueprint setting | Value |
 | --- | --- |
-| `DATASOURCE_URL`, `DATASOURCE_USERNAME`, `DATASOURCE_PASSWORD` | JDBC URL and separate credentials for the chosen PostgreSQL database |
+| `DATASOURCE_URL`, `DATASOURCE_USERNAME`, `DATASOURCE_PASSWORD` | Direct Neon JDBC URL with `sslmode=require` and separate role credentials |
 | `JWT_SECRET_KEY` | Base64-encoded random key of at least 32 bytes |
 | `BREVO_API_KEY` | Brevo transactional HTTP API key |
 | `MAIL_FROM` | An authorized sender email in Brevo |
@@ -326,7 +326,7 @@ Destinations must be absolute HTTP or HTTPS URLs. Duplicate aliases return HTTP 
 ## Production operations
 
 - The `prod` profile uses Secure cookies, structured console logs, graceful shutdown, and disabled SQL statement logging. Put the backend behind HTTPS. Verify the frontend origin, Google callback URLs, and SMTP delivery in the deployment environment.
-- Hikari defaults to a maximum of 10 connections, 2 idle connections, and a 5-second acquisition timeout. Override these with `DB_POOL_MAX_SIZE`, `DB_POOL_MIN_IDLE`, and `DB_POOL_CONNECTION_TIMEOUT_MS` based on the database connection budget for all replicas.
+- Production Hikari defaults to a maximum of five connections, a minimum of zero idle connections, and a 30-second acquisition timeout. Override these with `DB_POOL_MAX_SIZE`, `DB_POOL_MIN_IDLE`, and `DB_POOL_CONNECTION_TIMEOUT_MS` based on Neon's connection budget across replicas.
 - Public Actuator health endpoints are `/actuator/health`, `/actuator/health/liveness`, and `/actuator/health/readiness`. Readiness checks PostgreSQL. The responses omit component details and other Actuator endpoints are disabled.
 - Production defaults to 60 public auth requests and 600 public redirects per minute per immediate peer address, per instance. Use `AUTH_RATE_LIMIT_PER_MINUTE` and `REDIRECT_RATE_LIMIT_PER_MINUTE` to tune them. The backend ignores client-supplied forwarding headers by default. With a reverse proxy, clients can share one backend bucket. Set limits with this topology in mind and apply per-client limits at the trusted edge if needed.
 - Flyway applies V6 during startup. It adds two indexes, reconciles counters, and changes the click foreign key to cascade. Test the migration on a staging copy and plan a migration window for larger tables. For an existing schema without Flyway history, use the explicit one-time baseline procedure above.

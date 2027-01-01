@@ -79,3 +79,5 @@ Maven verify passed all 18 tests. The Java 21 backend image measured 540 MB loca
 - [ ] Deploy on Render and verify the live Google, email, and browser flows
 
 All 20 Maven tests passed, including mocked Brevo success and rejection. The official Render schema accepted the Blueprint. Local Compose reached health UP with Flyway V1–V6, and the production profile with Brevo enabled reached UP under a 512 MiB local container limit (302.1 MiB sampled).
+
+Production is configured for Neon’s direct JDBC endpoint. The Render Blueprint retains external datasource variables and creates only the web service. All 20 Maven tests passed again. The production profile reached readiness using `sslmode=require` on disposable PostgreSQL, and Hikari reported a maximum of five connections, zero minimum idle, and a 30-second acquisition timeout. The live Neon connection remains to be verified after configuration in Render.
