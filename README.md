@@ -210,6 +210,22 @@ docker run --env-file .env -p 8080:8080 linksnap
 - POST /auth/login
 - GET /auth/verify
 
+### Account management
+
+| Endpoint | Authentication | JSON fields |
+| --- | --- | --- |
+| `POST /auth/resend-verification` | Public | `email` |
+| `POST /auth/forgot-password` | Public | `email` |
+| `POST /auth/reset-password` | Reset token | `token`, `newPassword` |
+| `POST /auth/change-password` | Bearer access token | `currentPassword`, `newPassword` |
+| `POST /auth/logout-all` | Bearer access token | None |
+
+Call `GET /auth/csrf` first. Keep its `XSRF-TOKEN` cookie and send the response's `token` value in the `X-XSRF-TOKEN` header on each POST. Import the [Postman collection](postman/LinkSnap-Account-Management.postman_collection.json) to test the routes. Set its variables locally and use a disposable account with access to its inbox.
+
+Verification links expire after 24 hours and reset links after 30 minutes. Both email request endpoints use a 60-second cooldown. The reset email points to `FRONTEND_URL/reset-password#token=...`. Copy the token from the link into Postman when testing the backend directly. After a reset, password change, or logout-all, sign in again to obtain new tokens.
+
+Flyway initializes an empty PostgreSQL database on startup. For a pre-Flyway database that already matches the V1 schema, verify the target database, then set `SPRING_FLYWAY_BASELINE_ON_MIGRATE=true` for the first migration startup. This records V1 as the baseline and applies V2 and V3. Remove the setting after that run. Hibernate validates the schema at startup.
+
 ## URL Management
 
 - POST /url-mapping/shorten

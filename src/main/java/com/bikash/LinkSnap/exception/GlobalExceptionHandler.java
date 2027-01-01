@@ -18,19 +18,19 @@ import java.time.Instant;
 public class GlobalExceptionHandler {
 
     @ExceptionHandler(BadCredentialsException.class)
-    public ResponseEntity<ErrorResponse> handleBadCredentials(
+    public ResponseEntity<?> handleBadCredentials(
             BadCredentialsException ex,
             HttpServletRequest request) {
 
         return buildResponse(
                 HttpStatus.UNAUTHORIZED,
-                "Invalid email or password",
+                AccountApiError.matches(request) ? "Authentication is required." : "Invalid email or password",
                 request
         );
     }
 
     @ExceptionHandler(DisabledException.class)
-    public ResponseEntity<ErrorResponse> handleDisabledAccount(
+    public ResponseEntity<?> handleDisabledAccount(
             DisabledException ex,
             HttpServletRequest request) {
 
@@ -42,7 +42,7 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
-    public ResponseEntity<ErrorResponse> handleIllegalArgument(
+    public ResponseEntity<?> handleIllegalArgument(
             IllegalArgumentException ex,
             HttpServletRequest request) {
 
@@ -54,7 +54,7 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<ErrorResponse> handleValidation(
+    public ResponseEntity<?> handleValidation(
             MethodArgumentNotValidException ex,
             HttpServletRequest request) {
 
@@ -72,10 +72,14 @@ public class GlobalExceptionHandler {
         );
     }
 
-    private ResponseEntity<ErrorResponse> buildResponse(
+    private ResponseEntity<?> buildResponse(
             HttpStatus status,
             String message,
             HttpServletRequest request) {
+
+        if (AccountApiError.matches(request)) {
+            return ResponseEntity.status(status).body(new AccountApiError(message));
+        }
 
         ErrorResponse response = new ErrorResponse(
                 status.value(),

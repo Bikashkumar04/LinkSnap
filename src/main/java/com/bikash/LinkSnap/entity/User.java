@@ -33,6 +33,9 @@ public class User {
     @Column(nullable = false)
     private Instant updatedAt;
 
+    @Column(nullable = false)
+    private long sessionVersion;
+
     @PrePersist
     public void onCreate() {
         createdAt = Instant.now();

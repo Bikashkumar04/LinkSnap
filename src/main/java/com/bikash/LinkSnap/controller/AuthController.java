@@ -1,9 +1,14 @@
 package com.bikash.LinkSnap.controller;
 
 import com.bikash.LinkSnap.dto.AuthResponse;
+import com.bikash.LinkSnap.dto.ChangePasswordRequest;
+import com.bikash.LinkSnap.dto.ForgotPasswordRequest;
 import com.bikash.LinkSnap.dto.LoginRequest;
 import com.bikash.LinkSnap.dto.LoginResult;
 import com.bikash.LinkSnap.dto.RegisterRequest;
+import com.bikash.LinkSnap.dto.ResendVerificationRequest;
+import com.bikash.LinkSnap.dto.ResetPasswordRequest;
+import com.bikash.LinkSnap.security.AccountManagementService;
 import com.bikash.LinkSnap.security.AuthenticationService;
 
 import org.springframework.security.web.csrf.CsrfToken;
@@ -31,6 +36,7 @@ import java.time.Duration;
 public class AuthController {
 
     private final AuthenticationService authenticationService;
+    private final AccountManagementService accountManagementService;
 
     @Value("${frontend.url}")
     private String frontendUrl;
@@ -53,6 +59,52 @@ public class AuthController {
                 .status(HttpStatus.CREATED)
                 .body(authenticationService.register(request));
     }
+
+    @PostMapping("/resend-verification")
+    public ResponseEntity<MessageResponse> resendVerification(
+            @Valid @RequestBody ResendVerificationRequest request) {
+
+        String message = authenticationService.resendVerificationEmail(request);
+        return ResponseEntity.ok(MessageResponse.success(message));
+    }
+
+    @PostMapping("/forgot-password")
+    public ResponseEntity<MessageResponse> forgotPassword(@Valid @RequestBody ForgotPasswordRequest request) {
+        String message = accountManagementService.forgotPassword(request);
+        return ResponseEntity.ok(MessageResponse.success(message));
+    }
+
+    @PostMapping("/reset-password")
+    public ResponseEntity<MessageResponse> resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
+        accountManagementService.resetPassword(request);
+        return accountSuccessWithClearedCookie("Password reset successfully.");
+    }
+
+    @PostMapping("/change-password")
+    public ResponseEntity<MessageResponse> changePassword(@Valid @RequestBody ChangePasswordRequest request) {
+        accountManagementService.changePassword(request);
+        return accountSuccessWithClearedCookie("Password changed successfully.");
+    }
+
+    @PostMapping("/logout-all")
+    public ResponseEntity<MessageResponse> logoutAll() {
+        accountManagementService.logoutAll();
+        return accountSuccessWithClearedCookie("Signed out from all devices.");
+    }
+
+    private ResponseEntity<MessageResponse> accountSuccessWithClearedCookie(String message) {
+        return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE, clearRefreshCookie().toString())
+                .body(MessageResponse.success(message));
+    }
+
+    public record MessageResponse(boolean success, MessageData data) {
+        static MessageResponse success(String message) {
+            return new MessageResponse(true, new MessageData(message));
+        }
+    }
+
+    public record MessageData(String message) {}
 
     // Login and generate access and refresh tokens
     @PostMapping("/login")

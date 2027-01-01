@@ -23,6 +23,9 @@ public class EmailService {
     @Value("${backend.url}")
     private String backendUrl;
 
+    @Value("${frontend.url}")
+    private String frontendUrl;
+
     @Value("${mail.from}")
     private String fromEmail;
 
@@ -149,11 +152,33 @@ public class EmailService {
                  MailException |
                  UnsupportedEncodingException e) {
 
-            log.error("Failed to send verification email.", e);
+            log.warn("Verification email delivery failed ({})", e.getClass().getSimpleName());
 
             throw new IllegalStateException(
                     "Failed to send verification email.", e
             );
+        }
+    }
+    public void sendPasswordResetEmail(String email, String token) {
+        String resetUrl = frontendUrl + "/reset-password#token=" + token;
+        try {
+            MimeMessage message = mailSender.createMimeMessage();
+            MimeMessageHelper helper = new MimeMessageHelper(message, false, "UTF-8");
+            helper.setFrom(fromEmail, "LinkSnap");
+            helper.setTo(email);
+            helper.setSubject("Reset your LinkSnap password");
+            helper.setText("""
+                    A password reset was requested for your LinkSnap account.
+
+                    Open this link within 30 minutes to choose a new password:
+                    %s
+
+                    If you did not request a password reset, you can ignore this email.
+                    """.formatted(resetUrl));
+            mailSender.send(message);
+        } catch (MessagingException | MailException | UnsupportedEncodingException e) {
+            log.warn("Password reset email delivery failed ({})", e.getClass().getSimpleName());
+            throw new IllegalStateException("Failed to send password reset email", e);
         }
     }
 }

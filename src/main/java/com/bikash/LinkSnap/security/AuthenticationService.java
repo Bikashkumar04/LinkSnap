@@ -1,8 +1,8 @@
 package com.bikash.LinkSnap.security;
 
-import com.bikash.LinkSnap.dto.AuthResponse;
 import com.bikash.LinkSnap.dto.LoginRequest;
 import com.bikash.LinkSnap.dto.RegisterRequest;
+import com.bikash.LinkSnap.dto.ResendVerificationRequest;
 import com.bikash.LinkSnap.entity.User;
 import com.bikash.LinkSnap.entity.VerificationToken;
 import com.bikash.LinkSnap.repository.UserRepository;
@@ -21,11 +21,11 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 
 import java.time.LocalDateTime;
 import java.util.UUID;
 import java.util.Locale;
-import java.nio.charset.StandardCharsets;
 
 @Slf4j
 @Service
@@ -33,6 +33,9 @@ import java.nio.charset.StandardCharsets;
 public class AuthenticationService {
 
     private static final int VERIFICATION_EXPIRY_HOURS = 24;
+    private static final int RESEND_COOLDOWN_SECONDS = 60;
+    private static final String GENERIC_VERIFICATION_RESPONSE =
+            "If your account requires verification, a verification email will be sent.";
 
     private final UserRepository userRepository;
     private final VerificationTokenRepository verificationTokenRepository;
@@ -54,12 +57,7 @@ public class AuthenticationService {
             );
         }
 
-        if (request.getPassword()
-                .getBytes(StandardCharsets.UTF_8).length > 72) {
-            throw new IllegalArgumentException(
-                    "Password must not exceed 72 bytes."
-            );
-        }
+        AccountManagementService.validatePasswordLength(request.getPassword());
 
         User user = User.builder()
                 .email(email)
@@ -92,29 +90,58 @@ public class AuthenticationService {
         return "Registration successful. Please verify your email.";
     }
 
+    @Transactional
+    public String resendVerificationEmail(ResendVerificationRequest request) {
+        String email = normalizeEmail(request.getEmail());
+        User user = userRepository.findByEmailForUpdate(email).orElse(null);
+        if (user == null || user.isEnabled()) {
+            return GENERIC_VERIFICATION_RESPONSE;
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        VerificationToken previousToken = verificationTokenRepository.findByUserId(user.getId())
+                .orElse(null);
+        if (previousToken != null) {
+            LocalDateTime createdAt = previousToken.getCreatedAt();
+            if (createdAt != null && createdAt.plusSeconds(RESEND_COOLDOWN_SECONDS).isAfter(now)) {
+                return GENERIC_VERIFICATION_RESPONSE;
+            }
+
+            verificationTokenRepository.delete(previousToken);
+            verificationTokenRepository.flush();
+        }
+
+        String token = UUID.randomUUID().toString();
+        VerificationToken verificationToken = new VerificationToken();
+        verificationToken.setToken(token);
+        verificationToken.setUser(user);
+        verificationToken.setExpiryDate(now.plusHours(VERIFICATION_EXPIRY_HOURS));
+        verificationTokenRepository.save(verificationToken);
+
+        try {
+            emailService.sendVerificationEmail(user.getEmail(), token);
+            log.info("Verification email resent to user ID: {}", user.getId());
+        } catch (IllegalStateException e) {
+            // Retain the previous verification link when delivery fails.
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+        }
+        return GENERIC_VERIFICATION_RESPONSE;
+    }
+
     // Authenticate user and generate JWT
     @Transactional
     public LoginResult login(LoginRequest request) {
 
         String email = normalizeEmail(request.getEmail());
 
-        Authentication authentication =
-                authenticationManager.authenticate(
-                        new UsernamePasswordAuthenticationToken(
-                                email,
-                                request.getPassword()
-                        )
-                );
-
-        User user = userRepository
-                .findByEmail(authentication.getName())
-                .orElseThrow(() ->
-                        new BadCredentialsException(
-                                "Invalid email or password"
-                        ));
+        var lockedUser = userRepository.findByEmailForUpdate(email);
+        authenticationManager.authenticate(new UsernamePasswordAuthenticationToken(
+                email, request.getPassword()
+        ));
+        User user = lockedUser.orElseThrow(() -> new BadCredentialsException("Invalid email or password"));
 
         String accessToken =
-                jwtService.generateToken(user.getEmail());
+                jwtService.generateToken(user.getEmail(), user.getSessionVersion());
 
         String refreshToken =
                 refreshTokenService.createRefreshToken(user);
@@ -156,6 +183,9 @@ public class AuthenticationService {
     @Transactional
     public void verifyEmail(String token) {
 
+        User user = verificationTokenRepository.findUserIdByToken(token)
+                .flatMap(userRepository::findByIdForUpdate)
+                .orElseThrow(() -> new IllegalArgumentException("Invalid verification token."));
         VerificationToken verificationToken =
                 verificationTokenRepository.findByToken(token)
                         .orElseThrow(() ->
@@ -171,7 +201,6 @@ public class AuthenticationService {
             );
         }
 
-        User user = verificationToken.getUser();
 
         if (!user.isEnabled()) {
 
@@ -197,7 +226,7 @@ public class AuthenticationService {
                 refreshTokenService.rotateRefreshToken(refreshToken);
 
         String accessToken =
-                jwtService.generateToken(rotatedToken.email());
+                jwtService.generateToken(rotatedToken.email(), rotatedToken.sessionVersion());
 
         return new LoginResult(
                 accessToken,

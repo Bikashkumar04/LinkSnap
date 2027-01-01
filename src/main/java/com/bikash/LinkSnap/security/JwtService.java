@@ -31,12 +31,13 @@ public class JwtService {
     }
 
     // Generate JWT
-    public String generateToken(String email) {
+    public String generateToken(String email, long sessionVersion) {
 
         Date now = new Date();
 
         return Jwts.builder()
                 .subject(email)
+                .claim("sessionVersion", sessionVersion)
                 .issuedAt(now)
                 .expiration(new Date(
                         now.getTime() + jwtExpiration
@@ -70,7 +71,10 @@ public class JwtService {
 
             Claims claims = extractAllClaims(token);
 
-            return userDetails.isEnabled()
+            Long version = claims.get("sessionVersion", Long.class);
+            return userDetails instanceof AccountPrincipal account
+                    && account.sessionVersion() == (version == null ? 0 : version)
+                    && userDetails.isEnabled()
                     && userDetails.getUsername()
                     .equals(claims.getSubject())
                     && claims.getExpiration() != null

@@ -3,6 +3,7 @@ package com.bikash.LinkSnap.security;
 import com.bikash.LinkSnap.entity.RefreshToken;
 import com.bikash.LinkSnap.entity.User;
 import com.bikash.LinkSnap.repository.RefreshTokenRepository;
+import com.bikash.LinkSnap.repository.UserRepository;
 
 import lombok.RequiredArgsConstructor;
 
@@ -25,6 +26,7 @@ import java.util.UUID;
 public class RefreshTokenService {
 
     private final RefreshTokenRepository refreshTokenRepository;
+    private final UserRepository userRepository;
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -67,8 +69,13 @@ public class RefreshTokenService {
     @Transactional(noRollbackFor = BadCredentialsException.class)
     public RotatedToken rotateRefreshToken(String rawToken) {
 
+        String tokenHash = hashToken(rawToken);
+        // Acquire the account lock before any refresh-token row locks.
+        User user = refreshTokenRepository.findUserIdByTokenHash(tokenHash)
+                .flatMap(userRepository::findByIdForUpdate)
+                .orElseThrow(() -> new BadCredentialsException("Invalid refresh token"));
         RefreshToken existingToken = refreshTokenRepository
-                .findByTokenHash(hashToken(rawToken))
+                .findByTokenHash(tokenHash)
                 .orElseThrow(() ->
                         new BadCredentialsException(
                                 "Invalid refresh token"
@@ -94,8 +101,6 @@ public class RefreshTokenService {
                     "Refresh token expired"
             );
         }
-
-        User user = existingToken.getUser();
 
         // Check account status
         if (!user.isEnabled()) {
@@ -123,7 +128,8 @@ public class RefreshTokenService {
 
         return new RotatedToken(
                 newToken,
-                user.getEmail()
+                user.getEmail(),
+                user.getSessionVersion()
         );
     }
 
@@ -131,12 +137,20 @@ public class RefreshTokenService {
     @Transactional
     public void revokeRefreshToken(String rawToken) {
 
+        String tokenHash = hashToken(rawToken);
         refreshTokenRepository
-                .findByTokenHash(hashToken(rawToken))
+                .findUserIdByTokenHash(tokenHash)
+                .flatMap(userRepository::findByIdForUpdate)
+                .flatMap(user -> refreshTokenRepository.findByTokenHash(tokenHash))
                 .ifPresent(token ->
                         refreshTokenRepository.revokeTokenFamily(
                                 token.getFamilyId()
                         ));
+    }
+
+    @Transactional
+    public void revokeAllUserTokens(Long userId) {
+        refreshTokenRepository.revokeAllUserTokens(userId);
     }
 
     // Generate cryptographically secure random token
@@ -181,6 +195,7 @@ public class RefreshTokenService {
 
     public record RotatedToken(
             String refreshToken,
-            String email
+            String email,
+            long sessionVersion
     ) {}
 }

@@ -1,5 +1,6 @@
 package com.bikash.LinkSnap.config;
 
+import com.bikash.LinkSnap.exception.AccountApiError;
 import com.bikash.LinkSnap.security.JwtAuthenticationFilter;
 
 import lombok.RequiredArgsConstructor;
@@ -94,6 +95,9 @@ public class SecurityConfig {
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/auth/register",
+                                "/auth/resend-verification",
+                                "/auth/forgot-password",
+                                "/auth/reset-password",
                                 "/auth/login",
                                 "/auth/refresh",
                                 "/auth/logout"
@@ -113,13 +117,20 @@ public class SecurityConfig {
                 )
 
                 // Return 401 for unauthenticated requests
-                .exceptionHandling(exception -> exception
-                        .authenticationEntryPoint(
-                                new HttpStatusEntryPoint(
-                                        HttpStatus.UNAUTHORIZED
-                                )
-                        )
-                )
+                .exceptionHandling(exception -> {
+                    HttpStatusEntryPoint unauthorized = new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED);
+                    exception.authenticationEntryPoint((request, response, failure) -> {
+                        if (AccountApiError.matches(request)) {
+                            AccountApiError.writeUnauthorized(response);
+                        } else {
+                            unauthorized.commence(request, response, failure);
+                        }
+                    });
+                    exception.defaultAccessDeniedHandlerFor(
+                            (request, response, failure) -> AccountApiError.writeForbidden(response),
+                            AccountApiError::matches
+                    );
+                })
 
                 // JWT authentication filter
                 .addFilterBefore(

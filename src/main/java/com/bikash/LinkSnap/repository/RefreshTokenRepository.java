@@ -20,6 +20,9 @@ public interface RefreshTokenRepository
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<RefreshToken> findByTokenHash(String tokenHash);
 
+    @Query("SELECT token.user.id FROM RefreshToken token WHERE token.tokenHash = :tokenHash")
+    Optional<Long> findUserIdByTokenHash(String tokenHash);
+
     @Modifying
     @Query("""
             UPDATE RefreshToken r

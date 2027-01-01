@@ -1,5 +1,6 @@
 package com.bikash.LinkSnap.security;
 
+import com.bikash.LinkSnap.exception.AccountApiError;
 import io.jsonwebtoken.JwtException;
 
 import jakarta.servlet.FilterChain;
@@ -52,9 +53,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
             if (userEmail == null || userEmail.isBlank()) {
 
-                response.setStatus(
-                        HttpServletResponse.SC_UNAUTHORIZED
-                );
+                rejectUnauthorized(request, response);
                 return;
             }
 
@@ -67,9 +66,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
                 if (!jwtService.isTokenValid(jwtToken, userDetails)) {
 
-                    response.setStatus(
-                            HttpServletResponse.SC_UNAUTHORIZED
-                    );
+                    rejectUnauthorized(request, response);
                     return;
                 }
 
@@ -95,13 +92,19 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
             SecurityContextHolder.clearContext();
 
-            response.setStatus(
-                    HttpServletResponse.SC_UNAUTHORIZED
-            );
+            rejectUnauthorized(request, response);
 
             return;
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    private void rejectUnauthorized(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        if (AccountApiError.matches(request)) {
+            AccountApiError.writeUnauthorized(response);
+        } else {
+            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        }
     }
 }
