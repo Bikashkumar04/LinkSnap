@@ -226,7 +226,7 @@ Set `JWT_SECRET_KEY` and `JWT_EXPIRATION_TIME` in the Render environment. The la
 
 Set `FRONTEND_URL` to the exact frontend origin for CORS and `BACKEND_URL` to the public HTTPS API origin. Register `${BACKEND_URL}/login/oauth2/code/google` with Google. The production profile always sets Secure cookies and uses the configured public URL for callbacks and link generation. Forwarded headers are ignored by default. Only enable `FORWARD_HEADERS_STRATEGY` when a trusted proxy strips client-supplied forwarding headers.
 
-Use frontend and backend custom domains on the same site, such as `app.example.com` and `api.example.com`, to preserve the existing SameSite Strict refresh and CSRF cookies. The default Vercel and Render domains are cross-site, so verify the browser login and refresh flow with the intended domains before deployment.
+The default Vercel and Render domains are cross-site. The backend issues Secure, SameSite=None refresh and CSRF cookies on HTTPS. Keep credentials enabled for the frontend's API requests. Browser settings that block third-party cookies can still prevent login or refresh. Frontend and API custom domains on the same site, such as `app.linksnap.com` and `api.linksnap.com`, avoid that cross-site cookie dependency. [MDN third-party cookie guide](https://developer.mozilla.org/en-US/docs/Web/Privacy/Guides/Third-party_cookies)
 
 ### Deploy with the Render Blueprint
 
@@ -234,7 +234,7 @@ Use frontend and backend custom domains on the same site, such as `app.example.c
 
 1. Confirm the direct connection details for the `production` branch in Neon. The database role needs permission to run Flyway migrations. The Blueprint creates only the backend service.
 2. Once these changes are approved and pushed, open **New → Blueprint** in the Render dashboard and select `Bikashkumar04/LinkSnap` on `main`. Review the proposed resource list and confirm it contains just the free Web Service.
-3. Fill in the prompted settings below. Use the direct Neon JDBC URL with `sslmode=require` and supply credentials separately. Confirm the target branch before starting the app because Flyway applies migrations at startup. [Neon’s Flyway guide](https://neon.com/docs/guides/flyway)
+3. Fill in the prompted secrets below. The Blueprint sets `COOKIE_SECURE=true` and the public frontend and backend origins for this deployment. Verify those origins in Render after syncing the Blueprint, or set them in the service’s Environment settings if the service is managed manually. Use the direct Neon JDBC URL with `sslmode=require` and supply credentials separately. Confirm the target branch before starting the app because Flyway applies migrations at startup. [Neon’s Flyway guide](https://neon.com/docs/guides/flyway)
 4. Optionally add `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the service's Environment settings. Set `GOOGLE_FRONTEND_CALLBACK_URL` only if the frontend uses a different path from its default. Register the backend's exact HTTPS callback `/login/oauth2/code/google` in Google Cloud.
 5. After deploy, run `curl --fail https://YOUR_BACKEND_HOST/actuator/health` and check for `"status":"UP"`. In the Render logs, confirm Flyway completed and the app bound to the supplied port. From the frontend's configured origin, verify registration and Brevo delivery, password reset, login and refresh, Google login and linking if enabled, and a generated short link.
 
@@ -279,7 +279,7 @@ Flyway initializes an empty PostgreSQL database on startup. For a pre-Flyway dat
 
 - Protected APIs return HTTP 401 for expired, malformed, or invalid access tokens and for disabled accounts. Password changes, resets, and logout-all revoke access and refresh tokens across devices.
 - Private link data, analytics, and QR routes require ownership. Missing links and links owned by another account both return HTTP 404. Public short links still redirect without authentication.
-- Set `COOKIE_SECURE=true` on HTTPS deployments. The refresh cookie is HttpOnly, uses SameSite Strict, and is scoped to `/auth`. The CSRF cookie is readable by the client and is scoped to `/`. Credentialed CORS requests are allowed only from `FRONTEND_URL`. SameSite Strict requires the browser frontend and API to be deployed on the same site for cookie-based refresh.
+- Set `COOKIE_SECURE=true` on HTTPS deployments. The HttpOnly refresh cookie is scoped to `/auth`, and the CSRF cookie is scoped to `/`. Both use SameSite=None with Secure on HTTPS and SameSite=Lax for local HTTP. Credentialed CORS requests are allowed only from `FRONTEND_URL`. The frontend still sends the token from `GET /auth/csrf` in the `X-XSRF-TOKEN` header.
 - Expired refresh, reset, and verification tokens are cleaned up at minute 15 of each hour in UTC. Override the schedule with `APP_AUTH_CLEANUP_CRON` or use `-` to disable it. Rotated refresh tokens are retained through the family's fixed expiry, so reuse can still revoke active successors.
 
 Run the security integration suite against a fresh, disposable local PostgreSQL database named `linksnap_test` or `linksnap_test_*`. Set the usual datasource and application variables, then run the following in PowerShell.

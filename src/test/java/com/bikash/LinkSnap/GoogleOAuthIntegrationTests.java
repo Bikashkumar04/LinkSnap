@@ -112,7 +112,7 @@ class GoogleOAuthIntegrationTests {
         assertRedirect(callback, "signed-in");
         String refresh = cookie(callback, "refresh_token");
         assertThat(callback.headers().allValues("Set-Cookie")).anySatisfy(value ->
-                assertThat(value).contains("refresh_token=", "HttpOnly", "SameSite=Strict", "Path=/auth"));
+                assertThat(value).contains("refresh_token=", "HttpOnly", "Secure", "SameSite=None", "Path=/auth"));
         assertThat(callback.headers().firstValue("Location").orElseThrow()).doesNotContain(refresh);
         assertThat(count("SELECT count(*) FROM app_users WHERE email = ? AND enabled AND password IS NULL", email))
                 .isEqualTo(1);

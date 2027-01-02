@@ -323,16 +323,30 @@ class SecurityIntegrationTests {
         Map<String, String> credentials = Map.of("email", account.email(), "password", PASSWORD);
         assertStatus(post("/auth/login", credentials, null, null, false), 403);
 
-        HttpResponse<String> csrfResponse = get("/auth/csrf", null);
+        var csrfRequest = HttpRequest.newBuilder(uri("/auth/csrf")).header("Origin", ALLOWED_ORIGIN).build();
+        HttpResponse<String> csrfResponse = client.send(csrfRequest, HttpResponse.BodyHandlers.ofString());
+        assertStatus(csrfResponse, 200);
+        assertThat(csrfResponse.headers().firstValue("Access-Control-Allow-Origin")).contains(ALLOWED_ORIGIN);
+        assertThat(csrfResponse.headers().firstValue("Access-Control-Allow-Credentials")).contains("true");
         String csrf = json.readTree(csrfResponse.body()).path("token").asString();
         String csrfCookie = csrfResponse.headers().firstValue("Set-Cookie").orElseThrow();
-        assertThat(csrfCookie).contains("XSRF-TOKEN=", "Path=/", "Secure", "SameSite=Strict")
+        assertThat(csrfCookie).contains("XSRF-TOKEN=", "Path=/", "Secure", "SameSite=None")
                 .doesNotContain("HttpOnly");
 
-        HttpResponse<String> login = post("/auth/login", credentials, csrf, null, false);
+        var loginRequest = HttpRequest.newBuilder(uri("/auth/login"))
+                .header("Origin", ALLOWED_ORIGIN)
+                .header("Content-Type", "application/json")
+                .header("X-XSRF-TOKEN", csrf)
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(credentials)));
+        assertStatus(client.send(loginRequest.build(), HttpResponse.BodyHandlers.ofString()), 403);
+
+        HttpResponse<String> login = client.send(loginRequest.header("Cookie", "XSRF-TOKEN=" + csrf).build(),
+                HttpResponse.BodyHandlers.ofString());
         assertStatus(login, 200);
+        assertThat(login.headers().firstValue("Access-Control-Allow-Origin")).contains(ALLOWED_ORIGIN);
+        assertThat(login.headers().firstValue("Access-Control-Allow-Credentials")).contains("true");
         assertThat(login.headers().firstValue("Set-Cookie").orElseThrow())
-                .contains("refresh_token=", "Path=/auth", "HttpOnly", "Secure", "SameSite=Strict");
+                .contains("refresh_token=", "Path=/auth", "HttpOnly", "Secure", "SameSite=None");
 
         HttpResponse<String> allowed = preflight(ALLOWED_ORIGIN);
         assertStatus(allowed, 200);

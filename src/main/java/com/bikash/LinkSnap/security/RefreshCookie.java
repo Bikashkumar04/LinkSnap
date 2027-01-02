@@ -35,7 +35,7 @@ public class RefreshCookie {
         return ResponseCookie.from(NAME, value)
                 .httpOnly(true)
                 .secure(secure)
-                .sameSite("Strict")
+                .sameSite(secure ? "None" : "Lax")
                 .path("/auth")
                 .maxAge(age)
                 .build();

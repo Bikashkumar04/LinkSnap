@@ -60,7 +60,7 @@ public class SecurityConfig {
 
         csrfRepository.setCookieCustomizer(cookie ->
                 cookie.secure(secureCookie)
-                        .sameSite("Strict")
+                        .sameSite(secureCookie ? "None" : "Lax")
                         .path("/")
         );
 

@@ -38,7 +38,9 @@ services:
         sync: false
       - key: MAIL_FROM
         sync: false
+      - key: COOKIE_SECURE
+        value: "true"
       - key: FRONTEND_URL
-        sync: false
+        value: https://link-snap-frontend-eight.vercel.app
       - key: BACKEND_URL
-        sync: false
+        value: https://linksnap-backend-fiip.onrender.com
