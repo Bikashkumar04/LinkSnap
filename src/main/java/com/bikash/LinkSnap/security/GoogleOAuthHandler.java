@@ -12,6 +12,7 @@ import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
+import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.security.web.authentication.AuthenticationFailureHandler;
 import org.springframework.security.web.authentication.AuthenticationSuccessHandler;
@@ -69,8 +70,11 @@ public class GoogleOAuthHandler implements AuthenticationSuccessHandler, Authent
 
             response.addHeader(HttpHeaders.SET_COOKIE, refreshCookie.issue(result.refreshToken()).toString());
             redirect(response, "signed-in");
-        } catch (AuthenticationException | DataIntegrityViolationException e) {
-            log.debug("Google sign-in rejected ({})", e.getClass().getSimpleName());
+        } catch (AuthenticationException e) {
+            log.info("Google sign-in failed: reason=identity_or_account_rejected");
+            redirect(response, "failed");
+        } catch (DataIntegrityViolationException e) {
+            log.warn("Google sign-in failed: reason=account_write_conflict");
             redirect(response, "failed");
         }
     }
@@ -80,8 +84,23 @@ public class GoogleOAuthHandler implements AuthenticationSuccessHandler, Authent
             HttpServletRequest request, HttpServletResponse response, AuthenticationException exception
     ) throws IOException {
         discardSession(request);
-        log.debug("Google callback rejected ({})", exception.getClass().getSimpleName());
+        log.info("Google sign-in failed: reason={}", callbackFailureReason(exception));
         redirect(response, "failed");
+    }
+
+    private static String callbackFailureReason(AuthenticationException exception) {
+        if (!(exception instanceof OAuth2AuthenticationException oauthFailure)) {
+            return "authentication_failed";
+        }
+
+        // Provider errors may be supplied via the callback URL. Only log known codes.
+        String code = oauthFailure.getError().getErrorCode();
+        return switch (code) {
+            case "access_denied", "authorization_request_not_found", "invalid_state_parameter",
+                    "invalid_client", "invalid_grant", "invalid_token_response", "invalid_id_token",
+                    "invalid_nonce", "server_error", "temporarily_unavailable" -> code;
+            default -> "oauth_callback_failed";
+        };
     }
 
     public void link(HttpServletRequest request, Authentication authentication) {

@@ -49,6 +49,9 @@ public class GoogleOAuthConfig {
                 .clientId(clientId)
                 .clientSecret(clientSecret)
                 .issuerUri("https://accounts.google.com")
+                .tokenUri("https://oauth2.googleapis.com/token")
+                // LinkSnap reads the identity from the validated ID token. Skip the UserInfo request.
+                .userInfoUri(null)
                 .redirectUri(backendUrl.replaceFirst("/+$", "") + "/login/oauth2/code/google")
                 .scope("openid", "email", "profile")
                 .build();

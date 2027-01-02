@@ -8,6 +8,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -19,7 +20,6 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
-import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import tools.jackson.databind.ObjectMapper;
@@ -59,7 +59,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         "app.google.frontend-callback-url=http://localhost:5173/auth/google/callback",
         "app.auth.cleanup-cron=-",
         "frontend.url=http://localhost:5173",
-        "backend.url=http://localhost:8080",
+        "backend.url=https://api.example.invalid",
         "spring.jpa.show-sql=false"
 })
 @Import(GoogleOAuthIntegrationTests.ProviderConfig.class)
@@ -68,6 +68,7 @@ class GoogleOAuthIntegrationTests {
     private static final String CLIENT_ID = "linksnap-test-client";
     private static final String PASSWORD = "local-test-password";
     private static final String CALLBACK = "http://localhost:5173/auth/google/callback";
+    private static final String GOOGLE_REDIRECT_URI = "https://api.example.invalid/login/oauth2/code/google";
     private static MockGoogle google;
 
     @LocalServerPort
@@ -158,6 +159,15 @@ class GoogleOAuthIntegrationTests {
 
         assertThat(count("SELECT count(*) FROM app_users WHERE email = ?", email)).isZero();
         assertThat(count("SELECT count(*) FROM oauth_accounts WHERE provider_user_id = ?", subject)).isZero();
+    }
+
+    @Test
+    void rejectsCallbacksWithMissingSessionOrRejectedAuthorizationCode() throws Exception {
+        OAuthRequest request = begin();
+        String path = "/login/oauth2/code/google?code=invalid-code&state=" + request.state();
+
+        assertNoRefresh(get(path, null, null), "failed");
+        assertNoRefresh(get(path, request.cookie(), null), "failed");
     }
 
     @Test
@@ -261,7 +271,7 @@ class GoogleOAuthIntegrationTests {
         assertThat(query.get("state")).isNotBlank();
         assertThat(query.get("nonce")).isNotBlank();
         assertThat(query.get("code_challenge")).isNotBlank();
-        assertThat(query.get("redirect_uri")).endsWith("/login/oauth2/code/google");
+        assertThat(query.get("redirect_uri")).isEqualTo(GOOGLE_REDIRECT_URI);
         return new OAuthRequest(cookie(response, "JSESSIONID"), query.get("state"), query.get("nonce"),
                 Arrays.asList(query.get("scope").split(" ")));
     }
@@ -375,21 +385,20 @@ class GoogleOAuthIntegrationTests {
 
         @Bean
         @Primary
-        ClientRegistrationRepository mockGoogleRegistration() throws IOException {
+        ClientRegistrationRepository mockGoogleRegistration(
+                @Qualifier("googleClientRegistration") ClientRegistrationRepository registrations
+        ) throws IOException {
+            ClientRegistration production = registrations.findByRegistrationId("google");
+            assertThat(production.getProviderDetails().getTokenUri()).isEqualTo("https://oauth2.googleapis.com/token");
+            assertThat(production.getProviderDetails().getUserInfoEndpoint().getUri()).isNull();
+
             google = new MockGoogle();
             String issuer = google.issuer();
-            return new InMemoryClientRegistrationRepository(ClientRegistration.withRegistrationId("google")
-                    .clientId(CLIENT_ID)
-                    .clientSecret("mock-provider-placeholder")
-                    .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
-                    .redirectUri("{baseUrl}/login/oauth2/code/{registrationId}")
-                    .scope("openid", "email", "profile")
+            return new InMemoryClientRegistrationRepository(ClientRegistration.withClientRegistration(production)
                     .issuerUri(issuer)
                     .authorizationUri(issuer + "/authorize")
                     .tokenUri(issuer + "/token")
                     .jwkSetUri(issuer + "/keys")
-                    .userNameAttributeName("sub")
-                    .clientName("Mock Google")
                     .build());
         }
     }
@@ -436,7 +445,8 @@ class GoogleOAuthIntegrationTests {
                 String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
                 Map<String, String> form = decodeParameters(body);
                 String idToken = codes.remove(form.get("code"));
-                if (idToken == null || form.get("code_verifier") == null) {
+                if (idToken == null || form.get("code_verifier") == null
+                        || !GOOGLE_REDIRECT_URI.equals(form.get("redirect_uri"))) {
                     sendJson(exchange, 400, "{\"error\":\"invalid_grant\"}");
                     return;
                 }

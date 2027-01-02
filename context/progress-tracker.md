@@ -90,3 +90,11 @@ Production is configured for Neon’s direct JDBC endpoint. The Render Blueprint
 - [x] Verify the first login on a fresh production-profile process with isolated PostgreSQL
 
 The packaged backend applied Flyway migrations through V6. Its first login returned a JWT and a secure refresh cookie, and `/actuator/health/readiness` returned `UP`.
+
+## Google OAuth callback reliability
+
+- [x] Check the public Render redirect URI, PKCE challenge method, and OAuth session cookie attributes
+- [x] Use Google's current token endpoint and read identity from the validated ID token
+- [x] Log safe callback failure codes for production troubleshooting
+- [x] Run all 21 Maven tests on isolated PostgreSQL, including seven Google OAuth integration tests
+- [ ] Deploy with approval and verify Google sign-in on Render
