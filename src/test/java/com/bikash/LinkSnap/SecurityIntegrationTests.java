@@ -307,6 +307,10 @@ class SecurityIntegrationTests {
 
     @Test
     void exposesHealthWithoutRevealingDetailsOrSensitiveActuatorEndpoints() throws Exception {
+        var apiHealth = get("/api/health", null);
+        assertStatus(apiHealth, 200);
+        assertThat(apiHealth.body()).isEqualTo("UP");
+
         var health = get("/actuator/health", null);
         assertStatus(health, 200);
         JsonNode healthBody = json.readTree(health.body());

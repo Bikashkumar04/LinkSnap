@@ -123,6 +123,7 @@ public class SecurityConfig {
                                 HttpMethod.GET, "/{shortCode}"
                         ).permitAll()
 
+                        .requestMatchers(HttpMethod.GET, "/api/health").permitAll()
                         .anyRequest().authenticated()
                 )
 
